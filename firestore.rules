@@ -43,6 +43,8 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && request.auth.token.email_verified == true && (
         request.auth.token.email == 'storerodrow@gmail.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -51,20 +53,21 @@ service cloud.firestore {
       return data.keys().hasAll(['name', 'slug', 'description', 'categoryId', 'categoryName', 'price', 'stock', 'images', 'featured', 'active', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'id', 'name', 'nameBn', 'slug', 'description', 'categoryId', 'categoryName', 'brand',
-          'price', 'salePrice', 'stock', 'images', 'videoUrl', 'variants', 'variantOptions',
+          'price', 'salePrice', 'stock', 'images', 'imageMedia', 'videoUrl', 'variants', 'variantOptions',
           'ratingAvg', 'ratingCount', 'soldCount', 'warrantyInfo', 'returnPolicy',
           'seoTitle', 'seoDescription', 'isFlashSale', 'flashSaleEndsAt',
           'featured', 'active', 'createdAt', 'updatedAt'
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9\\-]+$')
-        && data.description is string && data.description.size() <= 3000
+        && data.description is string && data.description.size() <= 25000
         && isValidId(data.categoryId)
         && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
         && data.price is number && data.price > 0 && data.price <= 10000000
         && (!('salePrice' in data) || data.salePrice == null || (data.salePrice is number && data.salePrice >= 0 && data.salePrice < data.price))
         && data.stock is number && data.stock >= 0 && data.stock <= 1000000
         && data.images is list && data.images.size() >= 1 && data.images.size() <= 8 && data.images[0] is string && data.images[0].size() <= 80000
+        && (!('imageMedia' in data) || (data.imageMedia is list && data.imageMedia.size() <= 8))
         && (!('variants' in data) || (data.variants is list && data.variants.size() <= 16))
         && data.featured is bool
         && data.active is bool
@@ -74,10 +77,11 @@ service cloud.firestore {
 
     function isValidCategory(data) {
       return data.keys().hasAll(['name', 'slug', 'active', 'sortOrder'])
-        && data.keys().hasOnly(['id', 'name', 'nameBn', 'slug', 'image', 'active', 'sortOrder'])
+        && data.keys().hasOnly(['id', 'name', 'nameBn', 'slug', 'image', 'imageKey', 'active', 'sortOrder'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
         && (!('image' in data) || (data.image is string && data.image.size() <= 600))
+        && (!('imageKey' in data) || (data.imageKey is string && data.imageKey.size() <= 240))
         && data.active is bool
         && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000;
     }
@@ -88,7 +92,7 @@ service cloud.firestore {
           'orderNumber', 'uid', 'customerName', 'phone', 'address', 'division', 'district', 'upazila', 'area',
           'productIds', 'items', 'subtotal', 'deliveryCharge', 'codFee', 'discount', 'couponCode', 'total',
           'paymentMethod', 'paymentStatus', 'trxId', 'senderPhone', 'status',
-          'courierProvider', 'trackingCode', 'returnStatus', 'returnReason', 'note',
+          'courierProvider', 'trackingCode', 'returnStatus', 'returnReason', 'statusReason', 'note',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.orderNumber)
@@ -108,7 +112,8 @@ service cloud.firestore {
         && data.total == data.subtotal + data.deliveryCharge + ('codFee' in data ? data.codFee : 0) - data.discount
         && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'cod']
         && data.paymentStatus in ['pending', 'verified', 'failed', 'cod_due', 'refunded']
-        && data.status in ['pending', 'confirmed', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']
+        && data.status in ['pending', 'on_hold', 'confirmed', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']
+        && (!('statusReason' in data) || (data.statusReason is string && data.statusReason.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -129,14 +134,15 @@ service cloud.firestore {
 
     function isValidOrderTracking(data) {
       return data.keys().hasAll(['orderNumber', 'status', 'paymentMethod', 'paymentStatus', 'total', 'district', 'itemCount', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderNumber', 'status', 'paymentMethod', 'paymentStatus', 'total', 'district', 'itemCount', 'courierProvider', 'trackingCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderNumber', 'status', 'paymentMethod', 'paymentStatus', 'total', 'district', 'itemCount', 'courierProvider', 'trackingCode', 'statusReason', 'createdAt', 'updatedAt'])
         && isValidId(data.orderNumber)
-        && data.status in ['pending', 'confirmed', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']
+        && data.status in ['pending', 'on_hold', 'confirmed', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']
         && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'cod']
         && data.paymentStatus in ['pending', 'verified', 'failed', 'cod_due', 'refunded']
         && data.total is number && data.total > 0
         && data.district is string && data.district.size() >= 2 && data.district.size() <= 60
         && data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100
+        && (!('statusReason' in data) || (data.statusReason is string && data.statusReason.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -151,7 +157,7 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
-        && data.role == 'customer'
+        && data.role in ['admin', 'customer']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -178,13 +184,17 @@ service cloud.firestore {
           'heroTitle', 'heroSubtitle', 'heroCtaText', 'heroImage', 'heroSlides',
           'flashSaleActive', 'flashSaleEndTime', 'promoBannerText', 'promoBannerActive',
           'dhakaDeliveryCharge', 'outsideDhakaDeliveryCharge', 'freeDeliveryThreshold', 'districtCharges',
-          'paymentMethods', 'cloudflareCdnBase', 'cloudflareUploadEndpoint', 'brevoEmailWorkerUrl', 'updatedAt'
+          'paymentMethods', 'cloudflareCdnBase', 'r2UploadWorkerUrl', 'brevoEnabled', 'brevoSenderEmail', 'brevoSenderName', 'updatedAt'
         ])
         && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80
         && data.dhakaDeliveryCharge is number && data.dhakaDeliveryCharge >= 0 && data.dhakaDeliveryCharge <= 5000
         && data.outsideDhakaDeliveryCharge is number && data.outsideDhakaDeliveryCharge >= 0 && data.outsideDhakaDeliveryCharge <= 5000
         && data.freeDeliveryThreshold is number && data.freeDeliveryThreshold >= 0
-        && (!('brevoEmailWorkerUrl' in data) || (data.brevoEmailWorkerUrl is string && data.brevoEmailWorkerUrl.size() <= 300))
+        && (!('cloudflareCdnBase' in data) || (data.cloudflareCdnBase is string && data.cloudflareCdnBase.size() <= 300))
+        && (!('r2UploadWorkerUrl' in data) || (data.r2UploadWorkerUrl is string && data.r2UploadWorkerUrl.size() <= 300))
+        && (!('brevoEnabled' in data) || data.brevoEnabled is bool)
+        && (!('brevoSenderEmail' in data) || (data.brevoSenderEmail is string && data.brevoSenderEmail.size() <= 150))
+        && (!('brevoSenderName' in data) || (data.brevoSenderName is string && data.brevoSenderName.size() <= 80))
         && data.paymentMethods is map
         && data.updatedAt is timestamp;
     }
@@ -261,7 +271,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'returnStatus', 'note', 'updatedAt'
+            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'returnStatus', 'statusReason', 'note', 'updatedAt'
           ])
         ) || (
           isVerifiedUser()
@@ -297,7 +307,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'updatedAt'
+            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'statusReason', 'updatedAt'
           ])
         ) || (
           isVerifiedUser()
@@ -318,7 +328,10 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidUserProfile(incoming())
         && incoming().uid == request.auth.uid
-        && incoming().role == 'customer'
+        && (
+          incoming().role == 'customer' ||
+          (incoming().role == 'admin' && request.auth.token.email_verified == true && request.auth.token.email == 'storerodrow@gmail.com')
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -331,15 +344,31 @@ service cloud.firestore {
             && incoming().role == existing().role
             && incoming().diff(existing()).affectedKeys().hasOnly(['blocked', 'walletPoints', 'updatedAt'])
           ) || (
+            isSuperAdmin()
+            && incoming().uid == existing().uid
+            && incoming().role in ['admin', 'customer']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['blocked', 'walletPoints', 'role', 'updatedAt'])
+          ) || (
             isOwner(userId)
             && incoming().uid == existing().uid
-            && incoming().role == existing().role
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'email', 'phone', 'address', 'division', 'district', 'upazila',
-              'wishlist', 'savedAddresses', 'updatedAt'
-            ])
+            && (
+              (
+                incoming().role == existing().role
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'name', 'email', 'phone', 'address', 'division', 'district', 'upazila',
+                  'wishlist', 'savedAddresses', 'updatedAt'
+                ])
+              ) || (
+                request.auth.token.email_verified == true
+                && request.auth.token.email == 'storerodrow@gmail.com'
+                && incoming().role == 'admin'
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'role', 'email', 'updatedAt'
+                ])
+              )
+            )
             && (!incoming().diff(existing()).affectedKeys().hasAny(['email']) || (request.auth.token.email != null && incoming().email == request.auth.token.email))
           )
         );

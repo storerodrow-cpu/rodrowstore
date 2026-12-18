@@ -38,7 +38,7 @@ export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCa
   };
 
   return (
-    <article className="group bg-white border border-slate-200/85 rounded-xl overflow-hidden flex flex-col shadow-xs hover:shadow-md transition-all duration-200">
+    <article className="group bg-white border border-slate-200/90 rounded-xl overflow-hidden flex flex-col hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md transition-all duration-200">
       <div className="relative aspect-square bg-[#F4F6F9] overflow-hidden">
         <Link to={`/product/${product.slug}`} className="block w-full h-full">
           <FallbackImage
@@ -80,11 +80,16 @@ export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCa
         </button>
       </div>
 
-      <div className="p-2.5 sm:p-3 flex-1 flex flex-col justify-between gap-1.5">
+      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-2">
         <div className="space-y-1">
+          {product.categoryName && (
+            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-slate-400 truncate">
+              {product.categoryName}
+            </p>
+          )}
           <Link
             to={`/product/${product.slug}`}
-            className="block text-[12.5px] sm:text-[13.5px] font-semibold text-[#081B33] hover:text-[#FF5500] transition-colors line-clamp-2 leading-snug min-h-[2.4em]"
+            className="block text-[13px] sm:text-[14px] font-semibold text-[#081B33] hover:text-[#FF5500] transition-colors line-clamp-2 leading-snug min-h-[2.4em]"
           >
             {title}
           </Link>

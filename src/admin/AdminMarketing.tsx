@@ -1,17 +1,20 @@
-import { useState, type FormEvent } from 'react';
-import { Flame, Image as ImageIcon, Plus, Trash2 } from 'lucide-react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Flame, Image as ImageIcon, Plus, Trash2, Upload, X } from 'lucide-react';
 import { deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { useQueryClient } from '@tanstack/react-query';
 import { useProducts } from '../hooks/useCatalog';
+import { useStoreSettings } from '../hooks/useSettings';
 import { useBanners, useFlashSales } from '../hooks/useStoreExtras';
 import { db } from '../lib/firebase';
 import { formatBDT } from '../lib/format';
+import { deleteImageFromR2Worker, uploadImageToR2Worker } from '../lib/media';
 import { useToastStore } from '../store/toastStore';
 import type { BannerSlide } from '../types/store';
 
 export default function AdminMarketing() {
   const queryClient = useQueryClient();
   const { data: products = [] } = useProducts(true);
+  const { data: settings } = useStoreSettings();
   const { data: flashSales = [] } = useFlashSales();
   const { data: banners = [] } = useBanners();
   const pushToast = useToastStore((s) => s.push);
@@ -26,8 +29,10 @@ export default function AdminMarketing() {
   const [bTitle, setBTitle] = useState('');
   const [bSub, setBSub] = useState('');
   const [bImage, setBImage] = useState('');
+  const [bImageKey, setBImageKey] = useState('');
   const [bLink, setBLink] = useState('/shop');
   const [bPlacement, setBPlacement] = useState<BannerSlide['placement']>('hero');
+  const [uploadingBanner, setUploadingBanner] = useState(false);
 
   const handleSaveFlashSale = async (e: FormEvent) => {
     e.preventDefault();
@@ -61,6 +66,7 @@ export default function AdminMarketing() {
       title: bTitle.trim(),
       subtitle: bSub.trim(),
       image: bImage.trim(),
+      ...(bImageKey.trim() ? { imageKey: bImageKey.trim() } : {}),
       link: bLink.trim() || '/shop',
       placement: bPlacement,
       active: true,
@@ -69,12 +75,61 @@ export default function AdminMarketing() {
     setBTitle('');
     setBSub('');
     setBImage('');
+    setBImageKey('');
     await queryClient.invalidateQueries({ queryKey: ['banners'] });
     pushToast('Banner published!', 'success');
   };
 
-  const handleDeleteBanner = async (id: string) => {
-    await deleteDoc(doc(db, 'banners', id));
+  const handleBannerUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingBanner(true);
+    try {
+      const uploaded = await uploadImageToR2Worker(file, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+        cdnBase: settings?.cloudflareCdnBase,
+        folder: 'banners',
+        maxWidth: 1400,
+        quality: 0.85,
+      });
+      setBImage(uploaded.imageUrl);
+      setBImageKey(uploaded.imageKey || '');
+      pushToast(
+        uploaded.source === 'r2'
+          ? `Banner uploaded to R2 (${uploaded.imageKey})`
+          : 'Banner compressed locally. Set R2 Upload Worker URL for direct R2 hosting.',
+        'success',
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Banner upload failed.', 'error');
+    } finally {
+      setUploadingBanner(false);
+    }
+  };
+
+  const handleClearBannerImage = async () => {
+    if (bImageKey) {
+      const res = await deleteImageFromR2Worker(bImageKey, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+      });
+      if (res.deleted) {
+        pushToast(`Deleted ${bImageKey} from R2`, 'info');
+      } else if (res.error) {
+        pushToast(res.error, 'error');
+      }
+    }
+    setBImage('');
+    setBImageKey('');
+  };
+
+  const handleDeleteBanner = async (banner: BannerSlide) => {
+    await deleteDoc(doc(db, 'banners', banner.id));
+    if (banner.imageKey) {
+      await deleteImageFromR2Worker(banner.imageKey, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+      });
+    }
     await queryClient.invalidateQueries({ queryKey: ['banners'] });
     pushToast('Banner deleted', 'info');
   };
@@ -136,7 +191,24 @@ export default function AdminMarketing() {
         <form onSubmit={handleSaveBanner} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input type="text" required value={bTitle} onChange={(e) => setBTitle(e.target.value)} placeholder="Banner title *" className="h-9 px-3 text-xs border border-slate-300 rounded-lg" />
           <input type="text" value={bSub} onChange={(e) => setBSub(e.target.value)} placeholder="Subtitle" className="h-9 px-3 text-xs border border-slate-300 rounded-lg" />
-          <input type="text" required value={bImage} onChange={(e) => setBImage(e.target.value)} placeholder="Image URL *" className="h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg" />
+          <div className="flex gap-1.5">
+            <input type="text" required value={bImage} onChange={(e) => setBImage(e.target.value)} placeholder="Cloudflare R2 Public URL or direct URL *" className="flex-1 h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg" />
+            {bImage && (
+              <button
+                type="button"
+                onClick={() => void handleClearBannerImage()}
+                aria-label="Clear banner image"
+                className="h-9 px-2 rounded-lg border border-slate-300 text-slate-500 hover:text-red-600 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <label className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border border-slate-300 bg-slate-50 text-[11px] font-semibold text-[#081B33] cursor-pointer shrink-0">
+              <Upload className="w-3.5 h-3.5 text-[#FF5500]" />
+              <span>{uploadingBanner ? '...' : 'R2'}</span>
+              <input type="file" accept="image/*" disabled={uploadingBanner} onChange={(e) => void handleBannerUpload(e)} className="hidden" />
+            </label>
+          </div>
           <div className="flex gap-2">
             <input type="text" value={bLink} onChange={(e) => setBLink(e.target.value)} placeholder="/shop" className="flex-1 h-9 px-3 text-xs border border-slate-300 rounded-lg" />
             <select value={bPlacement} onChange={(e) => setBPlacement(e.target.value as BannerSlide['placement'])} className="h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white">
@@ -152,11 +224,16 @@ export default function AdminMarketing() {
           {banners.map((b) => (
             <div key={b.id} className="border border-slate-200 rounded-xl p-3 flex items-center justify-between gap-3 text-xs">
               <div className="min-w-0">
-                <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{b.placement}</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">{b.placement}</span>
+                  {b.imageKey && (
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-orange-50 text-[#FF5500]">R2</span>
+                  )}
+                </div>
                 <p className="font-semibold text-[#081B33] mt-1 truncate">{b.title}</p>
                 <p className="text-[11px] text-slate-500 truncate">{b.link}</p>
               </div>
-              <button type="button" onClick={() => void handleDeleteBanner(b.id)} className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer shrink-0">
+              <button type="button" onClick={() => void handleDeleteBanner(b)} className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer shrink-0">
                 <Trash2 className="w-4 h-4" />
               </button>
             </div>

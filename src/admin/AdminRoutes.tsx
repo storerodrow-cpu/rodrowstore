@@ -14,6 +14,7 @@ import AdminMarketing from './AdminMarketing';
 import AdminReviews from './AdminReviews';
 import AdminReports from './AdminReports';
 import AdminTeam from './AdminTeam';
+import AdminEmails from './AdminEmails';
 import NotFound from '../pages/NotFound';
 
 export default function AdminRoutes() {
@@ -27,6 +28,7 @@ export default function AdminRoutes() {
           <Route path="inventory" element={<AdminInventory />} />
           <Route path="categories" element={<AdminCategories />} />
           <Route path="orders" element={<AdminOrders />} />
+          <Route path="emails" element={<AdminEmails />} />
           <Route path="marketing" element={<AdminMarketing />} />
           <Route path="coupons" element={<AdminCoupons />} />
           <Route path="reviews" element={<AdminReviews />} />

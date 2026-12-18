@@ -1,31 +1,41 @@
-import { useState, type FormEvent } from 'react';
-import { Edit2, Plus, Trash2, X } from 'lucide-react';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Edit2, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { useCategories } from '../hooks/useCatalog';
+import { useStoreSettings } from '../hooks/useSettings';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { slugify } from '../lib/format';
+import { deleteImageFromR2Worker, uploadImageToR2Worker } from '../lib/media';
+import { useToastStore } from '../store/toastStore';
 import type { Category } from '../types/store';
 import { FallbackImage } from '../components/FallbackImage';
 
 export default function AdminCategories() {
   const queryClient = useQueryClient();
   const { data: categories = [], isLoading } = useCategories(true);
+  const { data: settings } = useStoreSettings();
+  const pushToast = useToastStore((s) => s.push);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Category | null>(null);
   const [name, setName] = useState('');
   const [image, setImage] = useState('');
+  const [imageKey, setImageKey] = useState('');
   const [sortOrder, setSortOrder] = useState('1');
   const [active, setActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadNote, setUploadNote] = useState('');
 
   const openCreate = () => {
     setEditing(null);
     setName('');
     setImage('');
+    setImageKey('');
     setSortOrder(String(categories.length + 1));
     setActive(true);
+    setUploadNote('');
     setModalOpen(true);
   };
 
@@ -33,9 +43,60 @@ export default function AdminCategories() {
     setEditing(cat);
     setName(cat.name);
     setImage(cat.image || '');
+    setImageKey(cat.imageKey || '');
     setSortOrder(String(cat.sortOrder));
     setActive(cat.active);
+    setUploadNote('');
     setModalOpen(true);
+  };
+
+  const handleThumbnailUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setUploading(true);
+    setUploadNote('Compressing & uploading thumbnail to R2...');
+    try {
+      const previousKey = imageKey;
+      const res = await uploadImageToR2Worker(file, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+        cdnBase: settings?.cloudflareCdnBase,
+        folder: 'categories',
+        maxWidth: 600,
+        quality: 0.85,
+      });
+
+      if (previousKey && previousKey !== res.imageKey) {
+        void deleteImageFromR2Worker(previousKey, { workerUrl: settings?.r2UploadWorkerUrl });
+      }
+
+      setImage(res.imageUrl);
+      setImageKey(res.imageKey || '');
+      setUploadNote(
+        res.source === 'r2'
+          ? `Uploaded to R2 (${Math.round(res.compressedBytes / 1024)} KB) · ${res.imageKey}`
+          : `Compressed local WebP (${Math.round(res.compressedBytes / 1024)} KB). Configure R2 Upload Worker URL for direct R2 hosting.`,
+      );
+    } catch (err) {
+      setUploadNote(err instanceof Error ? err.message : 'Thumbnail upload failed.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleRemoveThumbnail = async () => {
+    if (imageKey) {
+      const res = await deleteImageFromR2Worker(imageKey, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+      });
+      if (res.deleted) {
+        pushToast(`Deleted ${imageKey} from R2`, 'info');
+      }
+    }
+    setImage('');
+    setImageKey('');
+    setUploadNote('');
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -51,10 +112,12 @@ export default function AdminCategories() {
         name: name.trim().slice(0, 80),
         slug: slug.slice(0, 80),
         image: image.trim().slice(0, 600),
+        ...(imageKey.trim() ? { imageKey: imageKey.trim().slice(0, 240) } : {}),
         active,
         sortOrder: Math.max(0, Math.floor(Number(sortOrder) || 0)),
       });
       await queryClient.invalidateQueries({ queryKey: ['categories'] });
+      pushToast('Category saved!', 'success');
       setModalOpen(false);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `categories/${id}`);
@@ -66,7 +129,11 @@ export default function AdminCategories() {
   const handleDelete = async (cat: Category) => {
     try {
       await deleteDoc(doc(db, 'categories', cat.id));
+      if (cat.imageKey) {
+        void deleteImageFromR2Worker(cat.imageKey, { workerUrl: settings?.r2UploadWorkerUrl });
+      }
       await queryClient.invalidateQueries({ queryKey: ['categories'] });
+      pushToast('Category deleted', 'info');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `categories/${cat.id}`);
     }
@@ -77,7 +144,7 @@ export default function AdminCategories() {
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-[#081B33]">Categories</h1>
-          <p className="text-xs text-slate-500">Organize storefront navigation and shop filters.</p>
+          <p className="text-xs text-slate-500">Organize storefront navigation, shop filters, and R2 category thumbnails.</p>
         </div>
         <button
           type="button"
@@ -151,16 +218,59 @@ export default function AdminCategories() {
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                 />
               </div>
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">Thumbnail URL</label>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">Category Thumbnail</label>
+                  <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#081B33] text-white text-[11px] font-semibold hover:bg-[#102A4C] cursor-pointer">
+                    <ImagePlus className="w-3.5 h-3.5 text-[#FF5500]" />
+                    <span>{uploading ? 'Uploading...' : 'Upload Image to R2'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploading}
+                      onChange={handleThumbnailUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {image && (
+                  <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="relative w-14 h-14 rounded-lg overflow-hidden bg-white border border-slate-200 shrink-0">
+                      <FallbackImage src={image} alt="Category thumbnail preview" className="w-full h-full object-cover" />
+                      {imageKey && (
+                        <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-[#081B33]/85 text-[9px] font-bold text-white">
+                          R2
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-[11px] font-mono text-slate-600 truncate">{image}</p>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveThumbnail()}
+                        className="mt-1 text-[11px] font-semibold text-red-600 hover:underline cursor-pointer"
+                      >
+                        Remove thumbnail
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <input
                   type="text"
                   value={image}
-                  onChange={(e) => setImage(e.target.value)}
-                  placeholder="https://..."
+                  onChange={(e) => {
+                    setImage(e.target.value);
+                    if (!e.target.value.trim()) setImageKey('');
+                  }}
+                  placeholder="Or paste image URL (auto-filled on R2 upload)"
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
                 />
+                {uploadNote && <p className="text-[11px] text-slate-600">{uploadNote}</p>}
               </div>
+
               <div className="grid grid-cols-2 gap-3 items-center">
                 <div className="space-y-1">
                   <label className="block text-xs font-medium text-slate-700">Sort Order</label>
@@ -181,7 +291,7 @@ export default function AdminCategories() {
                 <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 rounded-lg border border-slate-300 text-xs">
                   Cancel
                 </button>
-                <button type="submit" disabled={saving} className="px-4 py-2 rounded-lg bg-[#FF5500] text-white text-xs font-semibold">
+                <button type="submit" disabled={saving || uploading} className="px-4 py-2 rounded-lg bg-[#FF5500] text-white text-xs font-semibold">
                   {saving ? 'Saving...' : 'Save'}
                 </button>
               </div>

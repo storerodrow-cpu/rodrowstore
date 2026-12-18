@@ -2,6 +2,7 @@ export type PaymentMethodId = 'bkash' | 'nagad' | 'rocket' | 'upay' | 'cod';
 export type PaymentStatus = 'pending' | 'verified' | 'failed' | 'cod_due' | 'refunded';
 export type OrderStatus =
   | 'pending'
+  | 'on_hold'
   | 'confirmed'
   | 'packed'
   | 'shipped'
@@ -20,6 +21,11 @@ export interface ProductVariantOption {
   image?: string;
 }
 
+export interface ProductImageMedia {
+  imageUrl: string;
+  imageKey?: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -33,6 +39,7 @@ export interface Product {
   salePrice?: number | null;
   stock: number;
   images: string[];
+  imageMedia?: ProductImageMedia[];
   videoUrl?: string;
   variants?: string[];
   variantOptions?: ProductVariantOption[];
@@ -57,6 +64,7 @@ export interface Category {
   nameBn?: string;
   slug: string;
   image?: string;
+  imageKey?: string;
   active: boolean;
   sortOrder: number;
 }
@@ -112,6 +120,7 @@ export interface Order {
   trackingCode?: string;
   returnStatus?: 'none' | 'requested' | 'approved' | 'rejected';
   returnReason?: string;
+  statusReason?: string;
   note?: string;
   createdAt: string;
   updatedAt: string;
@@ -127,6 +136,7 @@ export interface OrderTracking {
   itemCount: number;
   courierProvider?: CourierProvider;
   trackingCode?: string;
+  statusReason?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -157,7 +167,7 @@ export interface UserProfile {
   referralCode?: string;
   walletPoints?: number;
   blocked?: boolean;
-  role: 'customer';
+  role: 'admin' | 'customer';
   createdAt: string;
   updatedAt: string;
 }
@@ -192,6 +202,7 @@ export interface BannerSlide {
   title: string;
   subtitle: string;
   image: string;
+  imageKey?: string;
   link: string;
   placement: 'hero' | 'popup' | 'category';
   startsAt?: string;
@@ -248,8 +259,10 @@ export interface StoreSettings {
     cod: { enabled: boolean; fee?: number };
   };
   cloudflareCdnBase?: string;
-  cloudflareUploadEndpoint?: string;
-  brevoEmailWorkerUrl?: string;
+  r2UploadWorkerUrl?: string;
+  brevoEnabled?: boolean;
+  brevoSenderEmail?: string;
+  brevoSenderName?: string;
   updatedAt: string;
 }
 

@@ -8,11 +8,13 @@ import { useAuth } from '../hooks/useAuth';
 import { recordAuditLog, recordStockHistory } from '../hooks/useStoreExtras';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { formatBDT, slugify } from '../lib/format';
-import { uploadImageWithR2Fallback } from '../lib/media';
+import { deleteImageFromR2Worker, uploadImageToR2Worker } from '../lib/media';
+import { sanitizeRichDescriptionHtml } from '../lib/sanitizeHtml';
 import { downloadFile } from '../lib/platform';
 import { useToastStore } from '../store/toastStore';
-import type { Product, ProductVariantOption } from '../types/store';
+import type { Product, ProductImageMedia, ProductVariantOption } from '../types/store';
 import { FallbackImage } from '../components/FallbackImage';
+import { RichTextEditor } from '../components/RichTextEditor';
 
 export default function AdminProducts() {
   const queryClient = useQueryClient();
@@ -34,6 +36,7 @@ export default function AdminProducts() {
   const [stock, setStock] = useState('10');
   const [description, setDescription] = useState('');
   const [imagesText, setImagesText] = useState('');
+  const [imageMedia, setImageMedia] = useState<ProductImageMedia[]>([]);
   const [videoUrl, setVideoUrl] = useState('');
   const [variantsText, setVariantsText] = useState('');
   const [variantOptionsText, setVariantOptionsText] = useState('');
@@ -58,6 +61,7 @@ export default function AdminProducts() {
     setStock('15');
     setDescription('');
     setImagesText('');
+    setImageMedia([]);
     setVideoUrl('');
     setVariantsText('');
     setVariantOptionsText('');
@@ -83,6 +87,11 @@ export default function AdminProducts() {
     setStock(String(p.stock));
     setDescription(p.description);
     setImagesText(p.images.join('\n'));
+    setImageMedia(
+      p.imageMedia?.length
+        ? p.imageMedia
+        : p.images.map((imageUrl) => ({ imageUrl })),
+    );
     setVideoUrl(p.videoUrl || '');
     setVariantsText((p.variants || []).join(', '));
     setVariantOptionsText(
@@ -179,26 +188,57 @@ export default function AdminProducts() {
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setUploadStatus('Compressing image to WebP...');
+    setUploadStatus('Compressing & uploading image...');
     setError('');
     try {
-      const endpoint = settings?.cloudflareUploadEndpoint?.trim();
-      const result = await uploadImageWithR2Fallback(file, {
-        uploadEndpoint: endpoint,
-        maxWidth: endpoint ? 1200 : 480,
-        quality: endpoint ? 0.84 : 0.7,
+      const result = await uploadImageToR2Worker(file, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+        cdnBase: settings?.cloudflareCdnBase,
+        folder: 'products',
+        maxWidth: 1200,
+        quality: 0.84,
       });
-      setImagesText((prev) => (prev.trim() ? `${prev.trim()}\n${result.url}` : result.url));
+      setImagesText((prev) => (prev.trim() ? `${prev.trim()}\n${result.imageUrl}` : result.imageUrl));
+      setImageMedia((prev) => [
+        ...prev,
+        {
+          imageUrl: result.imageUrl,
+          ...(result.imageKey ? { imageKey: result.imageKey } : {}),
+        },
+      ]);
       setUploadStatus(
         result.source === 'r2'
-          ? `Uploaded WebP (${Math.round(result.compressedBytes / 1024)} KB) to Cloudflare R2.`
-          : `Compressed to WebP (${Math.round(result.compressedBytes / 1024)} KB). You can also paste an R2 CDN URL.`,
+          ? `Uploaded to R2 (${Math.round(result.compressedBytes / 1024)} KB) · key: ${result.imageKey}`
+          : `Compressed local WebP (${Math.round(result.compressedBytes / 1024)} KB). Set R2 Upload Worker URL for direct R2 hosting.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Image upload failed.');
       setUploadStatus('');
     }
+  };
+
+  const handleRemoveImage = async (targetUrl: string) => {
+    const mediaEntry = imageMedia.find((m) => m.imageUrl === targetUrl);
+    if (mediaEntry?.imageKey) {
+      const res = await deleteImageFromR2Worker(mediaEntry.imageKey, {
+        workerUrl: settings?.r2UploadWorkerUrl,
+      });
+      if (res.deleted) {
+        pushToast(`Deleted ${mediaEntry.imageKey} from R2`, 'info');
+      } else if (res.error) {
+        pushToast(res.error, 'error');
+      }
+    }
+    setImageMedia((prev) => prev.filter((m) => m.imageUrl !== targetUrl));
+    setImagesText((prev) =>
+      prev
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((line) => line && line !== targetUrl)
+        .join('\n'),
+    );
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -258,19 +298,25 @@ export default function AdminProducts() {
 
     setSaving(true);
     try {
+      const syncedMedia: ProductImageMedia[] = images.map((imageUrl) => {
+        const matched = imageMedia.find((m) => m.imageUrl === imageUrl);
+        return matched?.imageKey ? { imageUrl, imageKey: matched.imageKey } : { imageUrl };
+      });
+
       const payload = {
         id: docId,
         name: name.trim().slice(0, 140),
         ...(nameBn.trim() ? { nameBn: nameBn.trim().slice(0, 160) } : {}),
         ...(brand.trim() ? { brand: brand.trim().slice(0, 60) } : {}),
         slug: slug.slice(0, 160),
-        description: description.trim().slice(0, 3000),
+        description: sanitizeRichDescriptionHtml(description).slice(0, 25000),
         categoryId: cat?.id || 'cat-tech',
         categoryName: cat?.name || 'Smart Tech',
         price: Math.round(parsedPrice),
         salePrice: parsedSale ? Math.round(parsedSale) : null,
         stock: parsedStock,
         images,
+        imageMedia: syncedMedia,
         ...(videoUrl.trim() ? { videoUrl: videoUrl.trim().slice(0, 500) } : {}),
         variants,
         ...(variantOptions.length > 0 ? { variantOptions } : {}),
@@ -323,6 +369,16 @@ export default function AdminProducts() {
   const handleDelete = async (product: Product) => {
     try {
       await deleteDoc(doc(db, 'products', product.id));
+      const r2Keys = (product.imageMedia || [])
+        .map((m) => m.imageKey)
+        .filter((k): k is string => Boolean(k));
+      if (r2Keys.length > 0) {
+        await Promise.allSettled(
+          r2Keys.map((key) =>
+            deleteImageFromR2Worker(key, { workerUrl: settings?.r2UploadWorkerUrl }),
+          ),
+        );
+      }
       await recordAuditLog({
         actorUid: user?.uid || 'admin',
         actorEmail: user?.email || 'admin',
@@ -462,7 +518,7 @@ export default function AdminProducts() {
       {/* Product Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" role="dialog" aria-modal="true">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-2xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-3xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h2 className="text-base font-bold text-[#081B33]">
                 {editing ? 'Edit Product' : 'Add New Product'}
@@ -512,16 +568,46 @@ export default function AdminProducts() {
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-medium text-slate-700">Image URLs (Cloudflare CDN, 1 per line) *</label>
+                  <label className="block text-xs font-medium text-slate-700">Image URLs (Cloudflare R2 or direct link, 1 per line) *</label>
                   <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#FF5500] cursor-pointer hover:underline">
                     <Upload className="w-3 h-3" />
-                    <span>Compress & Upload WebP</span>
+                    <span>Upload to R2</span>
                     <input type="file" accept="image/*" onChange={handleFileUpload} className="hidden" />
                   </label>
                 </div>
-                <textarea rows={2} required value={imagesText} onChange={(e) => setImagesText(e.target.value)} className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
+                <textarea rows={2} required value={imagesText} onChange={(e) => setImagesText(e.target.value)} placeholder="https://pub-xxxx.r2.dev/products/watch.webp" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
+                {imagesText.trim() && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {imagesText
+                      .split('\n')
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .slice(0, 8)
+                      .map((imgUrl, idx) => {
+                        const hasR2Key = Boolean(imageMedia.find((m) => m.imageUrl === imgUrl)?.imageKey);
+                        return (
+                          <div key={`${imgUrl}-${idx}`} className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200 bg-slate-50 group">
+                            <FallbackImage src={imgUrl} alt={`Product image ${idx + 1}`} className="w-full h-full object-cover" />
+                            {hasR2Key && (
+                              <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-[#081B33]/85 text-[9px] font-bold text-white">
+                                R2
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveImage(imgUrl)}
+                              aria-label="Remove image"
+                              className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
                 {uploadStatus && <p className="text-[11px] text-slate-600">{uploadStatus}</p>}
               </div>
 
@@ -551,9 +637,11 @@ export default function AdminProducts() {
                 <input type="text" value={seoDescription} onChange={(e) => setSeoDescription(e.target.value)} placeholder="SEO Description (optional)" className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
               </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-medium text-slate-700">Description</label>
-                <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">
+                  Product Description (Rich Word-style Editor)
+                </label>
+                <RichTextEditor value={description} onChange={setDescription} maxLength={25000} />
               </div>
 
               <div className="flex items-center gap-6 text-xs">

@@ -1,6 +1,5 @@
 import { Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import NotFound from '../pages/NotFound';
 
 export function ProtectedAdminRoute() {
   const { user, authReady, isAdmin } = useAuth();
@@ -13,12 +12,8 @@ export function ProtectedAdminRoute() {
     );
   }
 
-  if (!user) {
+  if (!user || !isAdmin) {
     return <Navigate to="/admin/login" replace />;
-  }
-
-  if (!isAdmin) {
-    return <NotFound />;
   }
 
   return <Outlet />;

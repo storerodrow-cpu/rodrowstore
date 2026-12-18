@@ -1,6 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, Database, Package, ShoppingCart, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  Database,
+  Mail,
+  Package,
+  PlusCircle,
+  Settings,
+  ShoppingCart,
+  TrendingUp,
+} from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminOrders } from '../hooks/useOrders';
 import { useProducts } from '../hooks/useCatalog';
@@ -10,6 +21,17 @@ import { seedCatalogToFirestore } from '../lib/seedData';
 import type { OrderStatus } from '../types/store';
 
 type ChartPeriod = 'daily' | 'weekly' | 'monthly';
+
+const STATUS_BAR_COLORS: Record<OrderStatus, string> = {
+  pending: 'bg-[#FF5500]',
+  on_hold: 'bg-amber-500',
+  confirmed: 'bg-indigo-600',
+  packed: 'bg-sky-600',
+  shipped: 'bg-blue-600',
+  out_for_delivery: 'bg-teal-600',
+  delivered: 'bg-emerald-600',
+  cancelled: 'bg-rose-500',
+};
 
 export default function AdminDashboard() {
   const { isAdmin } = useAuth();
@@ -29,9 +51,11 @@ export default function AdminDashboard() {
     let todaySales = 0;
     let monthSales = 0;
     let pendingOrders = 0;
+    let onHoldOrders = 0;
 
     const statusCounts: Record<OrderStatus, number> = {
       pending: 0,
+      on_hold: 0,
       confirmed: 0,
       packed: 0,
       shipped: 0,
@@ -45,6 +69,7 @@ export default function AdminDashboard() {
     for (const o of orders) {
       statusCounts[o.status] = (statusCounts[o.status] || 0) + 1;
       if (o.status === 'pending') pendingOrders += 1;
+      if (o.status === 'on_hold') onHoldOrders += 1;
       if (o.status === 'cancelled') continue;
 
       const day = o.createdAt.slice(0, 10);
@@ -109,7 +134,7 @@ export default function AdminDashboard() {
       .sort((a, b) => b.revenue - a.revenue)
       .slice(0, 5);
 
-    return { todaySales, monthSales, pendingOrders, chartBars, maxBar, statusCounts, topProducts };
+    return { todaySales, monthSales, pendingOrders, onHoldOrders, chartBars, maxBar, statusCounts, topProducts };
   }, [orders, period]);
 
   const lowStockProducts = useMemo(() => products.filter((p) => p.stock <= 8), [products]);
@@ -136,8 +161,8 @@ export default function AdminDashboard() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-[#081B33]">Overview</h1>
-          <p className="text-xs text-slate-500">Live sales analytics, order breakdown, and stock health across RODROW.</p>
+          <h1 className="text-xl font-bold text-[#081B33] tracking-tight">Store Overview</h1>
+          <p className="text-xs text-slate-500">Live sales analytics, order pipeline, and quick store operations.</p>
         </div>
 
         <button
@@ -160,7 +185,7 @@ export default function AdminDashboard() {
 
       {/* KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Today&apos;s Sales</span>
             <TrendingUp className="w-4 h-4 text-[#FF5500]" />
@@ -168,7 +193,7 @@ export default function AdminDashboard() {
           <p className="text-xl font-bold font-mono tabular-nums text-[#081B33]">{formatBDT(metrics.todaySales)}</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>This Month</span>
             <TrendingUp className="w-4 h-4 text-[#081B33]" />
@@ -176,24 +201,98 @@ export default function AdminDashboard() {
           <p className="text-xl font-bold font-mono tabular-nums text-[#081B33]">{formatBDT(metrics.monthSales)}</p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Total Orders</span>
             <ShoppingCart className="w-4 h-4 text-[#FF5500]" />
           </div>
-          <p className="text-xl font-bold font-mono tabular-nums text-[#081B33]">
-            {orders.length}{' '}
-            <span className="text-xs font-normal text-amber-600">({metrics.pendingOrders} pending)</span>
+          <p className="text-xl font-bold font-mono tabular-nums text-[#081B33]">{orders.length}</p>
+          <p className="text-[11px] text-slate-500">
+            <span className="text-orange-600 font-semibold">{metrics.pendingOrders} pending</span>
+            {metrics.onHoldOrders > 0 && (
+              <>
+                {' · '}
+                <span className="text-amber-700 font-semibold">{metrics.onHoldOrders} on hold</span>
+              </>
+            )}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1.5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Low Stock Items</span>
             <Package className="w-4 h-4 text-amber-600" />
           </div>
           <p className="text-xl font-bold font-mono tabular-nums text-[#081B33]">{lowStockProducts.length}</p>
+          <p className="text-[11px] text-slate-500">{products.length} total catalog items</p>
         </div>
+      </div>
+
+      {/* Quick Actions Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <Link
+          to="/admin/orders"
+          className="group bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-2 hover:border-[#FF5500]/60 transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-orange-50 text-[#FF5500] flex items-center justify-center shrink-0">
+              <ShoppingCart className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#081B33] truncate">Process Orders</p>
+              <p className="text-[11px] text-slate-500 truncate">Hold, cancel &amp; ship</p>
+            </div>
+          </div>
+          <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#FF5500] shrink-0" />
+        </Link>
+
+        <Link
+          to="/admin/emails"
+          className="group bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-2 hover:border-[#FF5500]/60 transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 text-[#081B33] flex items-center justify-center shrink-0">
+              <Mail className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#081B33] truncate">Emails &amp; Tester</p>
+              <p className="text-[11px] text-slate-500 truncate">Compose &amp; test Brevo</p>
+            </div>
+          </div>
+          <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#FF5500] shrink-0" />
+        </Link>
+
+        <Link
+          to="/admin/products"
+          className="group bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-2 hover:border-[#FF5500]/60 transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 text-[#081B33] flex items-center justify-center shrink-0">
+              <PlusCircle className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#081B33] truncate">Manage Products</p>
+              <p className="text-[11px] text-slate-500 truncate">Rich editor &amp; R2 media</p>
+            </div>
+          </div>
+          <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#FF5500] shrink-0" />
+        </Link>
+
+        <Link
+          to="/admin/settings"
+          className="group bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-2 hover:border-[#FF5500]/60 transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-slate-100 text-[#081B33] flex items-center justify-center shrink-0">
+              <Settings className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-[#081B33] truncate">Store Settings</p>
+              <p className="text-[11px] text-slate-500 truncate">Payments, R2 &amp; Brevo</p>
+            </div>
+          </div>
+          <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-[#FF5500] shrink-0" />
+        </Link>
       </div>
 
       {/* Revenue Chart & Order Status Breakdown */}
@@ -247,10 +346,10 @@ export default function AdminDashboard() {
                 <div key={st} className="space-y-1">
                   <div className="flex justify-between capitalize">
                     <span className="text-slate-600">{st.replace(/_/g, ' ')}</span>
-                    <span className="font-mono font-semibold text-[#081B33]">{count}</span>
+                    <span className="font-mono tabular-nums font-semibold text-[#081B33]">{count}</span>
                   </div>
                   <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div className="h-full bg-[#081B33] rounded-full" style={{ width: `${pct}%` }} />
+                    <div className={`h-full rounded-full ${STATUS_BAR_COLORS[st]}`} style={{ width: `${pct}%` }} />
                   </div>
                 </div>
               );
@@ -273,7 +372,7 @@ export default function AdminDashboard() {
                     <p className="font-semibold text-[#081B33] truncate">{tp.name}</p>
                     <p className="text-[11px] text-slate-500">{tp.qty} units sold</p>
                   </div>
-                  <span className="font-mono font-bold text-[#FF5500] shrink-0">{formatBDT(tp.revenue)}</span>
+                  <span className="font-mono tabular-nums font-bold text-[#FF5500] shrink-0">{formatBDT(tp.revenue)}</span>
                 </div>
               ))}
             </div>

@@ -1,8 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CheckCircle2, Mail, Send } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { useAuth } from '../hooks/useAuth';
 import { useStoreSettings } from '../hooks/useSettings';
+import {
+  getBrevoEnvConfig,
+  getBrevoKeyDiagnostics,
+  getCloudflareCdnBase,
+  getImgbbApiKey,
+  getR2UploadWorkerUrl,
+  normalizeBrevoSenderEmail,
+} from '../lib/env';
+import { buildTestEmailPayload, isDeliverableCustomerEmail, sendTransactionalEmail } from '../lib/email';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { DEFAULT_SETTINGS } from '../lib/seedData';
 import { BD_DISTRICTS } from '../lib/format';
@@ -10,16 +21,26 @@ import type { StoreSettings } from '../types/store';
 
 export default function AdminSettings() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { data: settings } = useStoreSettings();
   const [form, setForm] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [overrideDistrict, setOverrideDistrict] = useState('Chattogram');
   const [overrideCharge, setOverrideCharge] = useState('110');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [testEmailTo, setTestEmailTo] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testFeedback, setTestFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
     if (settings) setForm(settings);
   }, [settings]);
+
+  useEffect(() => {
+    if (!testEmailTo && user?.email) {
+      setTestEmailTo(user.email);
+    }
+  }, [user?.email, testEmailTo]);
 
   const handleAddDistrictCharge = () => {
     const val = Math.max(0, Number(overrideCharge) || 0);
@@ -34,8 +55,22 @@ export default function AdminSettings() {
     setSaving(true);
     setSaved(false);
     try {
+      const legacyStripped = { ...form } as StoreSettings & {
+        cloudflareUploadEndpoint?: string;
+        imgbbUploadEndpoint?: string;
+        brevoEmailWorkerUrl?: string;
+      };
+      delete legacyStripped.cloudflareUploadEndpoint;
+      delete legacyStripped.imgbbUploadEndpoint;
+      delete legacyStripped.brevoEmailWorkerUrl;
+
       await setDoc(doc(db, 'settings', 'store'), {
-        ...form,
+        ...legacyStripped,
+        cloudflareCdnBase: (form.cloudflareCdnBase || '').trim().replace(/\/+$/, ''),
+        r2UploadWorkerUrl: (form.r2UploadWorkerUrl || '').trim().replace(/\/+$/, ''),
+        brevoEnabled: form.brevoEnabled ?? true,
+        brevoSenderEmail: (form.brevoSenderEmail || '').trim(),
+        brevoSenderName: (form.brevoSenderName || 'RODROW').trim() || 'RODROW',
         dhakaDeliveryCharge: Number(form.dhakaDeliveryCharge) || 0,
         outsideDhakaDeliveryCharge: Number(form.outsideDhakaDeliveryCharge) || 0,
         freeDeliveryThreshold: Number(form.freeDeliveryThreshold) || 0,
@@ -47,6 +82,76 @@ export default function AdminSettings() {
       handleFirestoreError(err, OperationType.WRITE, 'settings/store');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const envR2Url = getCloudflareCdnBase();
+  const envR2WorkerUrl = getR2UploadWorkerUrl();
+  const hasImgbbEnvKey = Boolean(getImgbbApiKey());
+  const brevoEnv = getBrevoEnvConfig();
+  const brevoKeyDiag = getBrevoKeyDiagnostics(brevoEnv.apiKey);
+
+  const handleSendTestEmail = async () => {
+    const target = (testEmailTo || user?.email || '').trim();
+    if (!isDeliverableCustomerEmail(target)) {
+      setTestFeedback({
+        kind: 'error',
+        message: 'Enter a valid recipient email address to send a Brevo test email.',
+      });
+      return;
+    }
+
+    const effectiveSenderEmail = normalizeBrevoSenderEmail(form.brevoSenderEmail || brevoEnv.senderEmail || '');
+    if (!brevoEnv.apiKey) {
+      setTestFeedback({
+        kind: 'error',
+        message: 'VITE_BREVO_API_KEY is not configured in your environment variables.',
+      });
+      return;
+    }
+    if (!effectiveSenderEmail) {
+      setTestFeedback({
+        kind: 'error',
+        message: 'Set VITE_BREVO_SENDER_EMAIL or fill in Sender Email Override before testing.',
+      });
+      return;
+    }
+
+    setSendingTest(true);
+    setTestFeedback(null);
+    try {
+      const result = await sendTransactionalEmail(
+        {
+          enabled: true,
+          apiKey: brevoEnv.apiKey,
+          senderEmail: effectiveSenderEmail,
+          senderName: (form.brevoSenderName || brevoEnv.senderName || 'RODROW').trim(),
+        },
+        buildTestEmailPayload({
+          toEmail: target,
+          toName: user?.displayName || 'RODROW Admin',
+          triggeredBy: user?.email || 'Admin Settings',
+        }),
+      );
+
+      if (result.sent) {
+        setTestFeedback({
+          kind: 'success',
+          message: `Test email sent successfully to ${target} via Brevo.`,
+        });
+      } else {
+        setTestFeedback({
+          kind: 'error',
+          message: result.reason || 'Brevo did not accept the test email.',
+        });
+      }
+    } catch (err) {
+      setTestFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Failed to send test email.',
+      });
+    } finally {
+      setSendingTest(false);
     }
   };
 
@@ -238,25 +343,183 @@ export default function AdminSettings() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label className="block text-xs font-medium text-slate-700">Cloudflare R2 Public CDN Base URL (Optional)</label>
-            <input type="url" value={form.cloudflareCdnBase || ''} onChange={(e) => setForm({ ...form, cloudflareCdnBase: e.target.value })} placeholder="https://cdn.yourdomain.com" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
-          </div>
-          <div className="space-y-1">
-            <label className="block text-xs font-medium text-slate-700">Cloudflare R2 Upload Worker URL (Optional)</label>
-            <input type="url" value={form.cloudflareUploadEndpoint || ''} onChange={(e) => setForm({ ...form, cloudflareUploadEndpoint: e.target.value })} placeholder="https://upload.rodrow.workers.dev/upload" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
-          </div>
-          <div className="sm:col-span-2 space-y-1">
-            <label className="block text-xs font-medium text-slate-700">Brevo Transactional Email Worker URL (Optional — <code className="font-mono">/send-email</code>)</label>
+            <label className="block text-xs font-medium text-slate-700">
+              Cloudflare R2 Public Base URL Override (Products &amp; Banners)
+            </label>
             <input
               type="url"
-              value={form.brevoEmailWorkerUrl || ''}
-              onChange={(e) => setForm({ ...form, brevoEmailWorkerUrl: e.target.value })}
-              placeholder="https://rodrow-email-worker.your-subdomain.workers.dev/send-email"
+              value={form.cloudflareCdnBase || ''}
+              onChange={(e) => setForm({ ...form, cloudflareCdnBase: e.target.value })}
+              placeholder={envR2Url || 'https://pub-xxxx.r2.dev'}
               className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
             />
             <p className="text-[11px] text-slate-500">
-              Used for non-blocking order confirmation, password reset notice, and email change security alerts via Brevo. Leave blank to skip without affecting checkout.
+              Resolves relative image keys/paths. Leave blank to use <code className="font-mono">VITE_CLOUDFLARE_R2_PUBLIC_URL</code>.
             </p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-xs font-medium text-slate-700">
+              Cloudflare R2 Upload Worker URL Override (Products &amp; Banners)
+            </label>
+            <input
+              type="url"
+              value={form.r2UploadWorkerUrl || ''}
+              onChange={(e) => setForm({ ...form, r2UploadWorkerUrl: e.target.value })}
+              placeholder={envR2WorkerUrl || 'https://rodrow-r2-worker.your-subdomain.workers.dev'}
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+            <p className="text-[11px] text-slate-500">
+              Calls <code className="font-mono">/upload</code> and <code className="font-mono">/delete</code> in Admin. Leave blank to use <code className="font-mono">VITE_R2_UPLOAD_WORKER_URL</code>.
+            </p>
+          </div>
+
+          <div className="sm:col-span-2 space-y-1.5 rounded-lg bg-slate-50 border border-slate-200 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#081B33]">Customer Review Photos (ImgBB)</span>
+              <span className={`text-[11px] font-semibold ${hasImgbbEnvKey ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {hasImgbbEnvKey ? 'VITE_IMGBB_API_KEY active' : 'Using compressed WebP fallback'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Set <code className="font-mono">VITE_IMGBB_API_KEY</code> in your environment so verified buyer review photos upload directly to ImgBB (no Worker needed).
+            </p>
+          </div>
+
+          <div className="sm:col-span-2 rounded-lg bg-slate-50 border border-slate-200 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-[#081B33]">Brevo Transactional Emails (Optional)</p>
+                <p className="text-[11px] text-slate-500">
+                  Order receipts, password reset notices, and email change alerts. Skipped silently if not configured.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#081B33] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.brevoEnabled ?? true}
+                  onChange={(e) => setForm({ ...form, brevoEnabled: e.target.checked })}
+                />
+                <span>Enable Emails</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">Sender Email Override</label>
+                <input
+                  type="email"
+                  value={form.brevoSenderEmail || ''}
+                  onChange={(e) => setForm({ ...form, brevoSenderEmail: e.target.value })}
+                  placeholder={brevoEnv.senderEmail || 'orders@yourdomain.com'}
+                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-medium text-slate-700">Sender Display Name</label>
+                <input
+                  type="text"
+                  value={form.brevoSenderName || ''}
+                  onChange={(e) => setForm({ ...form, brevoSenderName: e.target.value })}
+                  placeholder={brevoEnv.senderName || 'RODROW'}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-slate-500">
+                  API Key source: <code className="font-mono">VITE_BREVO_API_KEY</code> (
+                  {brevoKeyDiag.format === 'v3_api' && (
+                    <span className="text-emerald-700 font-semibold">Configured · v3 API key</span>
+                  )}
+                  {brevoKeyDiag.format === 'smtp_key' && (
+                    <span className="text-rose-700 font-semibold">
+                      Invalid: SMTP key (xsmtpsib-...) detected — needs xkeysib-...
+                    </span>
+                  )}
+                  {brevoKeyDiag.format === 'masked' && (
+                    <span className="text-rose-700 font-semibold">Invalid: masked key detected</span>
+                  )}
+                  {brevoKeyDiag.format === 'unrecognized' && (
+                    <span className="text-amber-700 font-semibold">
+                      Configured (check format — v3 keys start with xkeysib-)
+                    </span>
+                  )}
+                  {brevoKeyDiag.format === 'missing' && (
+                    <span className="text-slate-600">Not set — emails skipped silently</span>
+                  )}
+                  ).
+                </p>
+                <Link
+                  to="/admin/emails"
+                  className="text-[11px] font-semibold text-[#FF5500] hover:underline"
+                >
+                  Open Email Composer &amp; All Template Tester →
+                </Link>
+              </div>
+
+              {(brevoKeyDiag.format === 'smtp_key' ||
+                brevoKeyDiag.format === 'masked' ||
+                brevoKeyDiag.format === 'unrecognized' ||
+                (testFeedback?.kind === 'error' && /401|key not found|smtp key/i.test(testFeedback.message))) && (
+                <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-1 leading-relaxed">
+                  <p className="font-semibold">How to fix Brevo HTTP 401 (Key not found):</p>
+                  <ol className="list-decimal pl-4 space-y-0.5">
+                    <li>
+                      Open <strong>Brevo Dashboard → Profile menu → SMTP &amp; API → API Keys tab</strong> (not the{' '}
+                      <em>SMTP</em> tab or MCP tab).
+                    </li>
+                    <li>
+                      Click <strong>Generate a new API key</strong> — it must start with{' '}
+                      <code className="font-mono font-semibold">xkeysib-</code> (keys starting with{' '}
+                      <code className="font-mono">xsmtpsib-</code> will return 401).
+                    </li>
+                    <li>
+                      Copy the full key cleanly (without quotes) into <code className="font-mono">VITE_BREVO_API_KEY</code>{' '}
+                      and verify your sender email under <strong>Senders, Domains &amp; Dedicated IPs</strong>.
+                    </li>
+                  </ol>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    value={testEmailTo}
+                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    placeholder={user?.email || 'admin@rodrow.com'}
+                    aria-label="Test email recipient"
+                    className="w-full h-9 pl-8 pr-3 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={sendingTest}
+                  onClick={() => void handleSendTestEmail()}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#0f2c52] disabled:opacity-60 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{sendingTest ? 'Sending...' : 'Send Test Email'}</span>
+                </button>
+              </div>
+
+              {testFeedback && (
+                <div
+                  role="status"
+                  className={`p-2.5 rounded-lg text-xs border ${
+                    testFeedback.kind === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {testFeedback.message}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </section>

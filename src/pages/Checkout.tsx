@@ -37,7 +37,7 @@ export default function Checkout() {
   const { items, clearSelectedItems } = useCartStore();
   const { data: settings } = useStoreSettings();
   const { data: liveProducts = [] } = useProducts(false);
-  const { user, profile, signInWithGoogle, resendVerificationEmail, reloadUser } = useAuth();
+  const { user, profile, resendVerificationEmail, reloadUser } = useAuth();
   const { collectedCoupons, bnNumbers } = useUiStore();
   const pushToast = useToastStore((s) => s.push);
 
@@ -306,7 +306,11 @@ export default function Checkout() {
       const receiptEmail = user.email || profile?.email;
       if (receiptEmail) {
         void sendTransactionalEmail(
-          settings?.brevoEmailWorkerUrl,
+          {
+            enabled: settings?.brevoEnabled ?? true,
+            senderEmail: settings?.brevoSenderEmail,
+            senderName: settings?.brevoSenderName,
+          },
           buildOrderConfirmationEmailPayload({
             toEmail: receiptEmail,
             toName: customerName.trim(),
@@ -391,17 +395,10 @@ export default function Checkout() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link
               to="/login"
-              className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] inline-flex items-center"
+              className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold inline-flex items-center whitespace-nowrap"
             >
-              Email / Phone Sign In
+              Sign In with Email
             </Link>
-            <button
-              type="button"
-              onClick={() => void signInWithGoogle()}
-              className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              Sign in with Google
-            </button>
           </div>
         </div>
       )}

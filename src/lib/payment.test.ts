@@ -21,10 +21,14 @@ test('parsePaymentCallbackUrl extracts orderNumber and status from deep link or 
   assert.equal(parsed.paymentId, 'TR123');
 });
 
-test('resolveCloudflareImageUrl resolves CDN paths without altering absolute URLs', () => {
+test('resolveCloudflareImageUrl resolves R2 CDN paths without altering local assets or absolute URLs', () => {
   assert.equal(
-    resolveCloudflareImageUrl('/src/assets/images/watch.jpg', 'https://cdn.rodrow.com'),
-    'https://cdn.rodrow.com/src/assets/images/watch.jpg',
+    resolveCloudflareImageUrl('products/watch.jpg', 'https://pub-12345.r2.dev'),
+    'https://pub-12345.r2.dev/products/watch.jpg',
+  );
+  assert.equal(
+    resolveCloudflareImageUrl('/src/assets/images/watch.jpg', 'https://pub-12345.r2.dev'),
+    '/src/assets/images/watch.jpg',
   );
   assert.equal(
     resolveCloudflareImageUrl('https://pub-12345.r2.dev/products/watch.webp', 'https://cdn.rodrow.com'),

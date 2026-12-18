@@ -172,8 +172,8 @@ export default function Home() {
             touchStartX.current = null;
           }}
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-center">
-            <div className="order-1 lg:order-2 lg:col-span-6 aspect-[16/9] sm:aspect-[16/10] lg:h-[320px] w-full overflow-hidden">
+          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            <div className="order-1 lg:order-2 lg:col-span-6 aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[340px] lg:h-full w-full overflow-hidden">
               <FallbackImage
                 src={activeSlide.image}
                 alt={activeSlide.title}
@@ -182,13 +182,13 @@ export default function Home() {
               />
             </div>
 
-            <div className="order-2 lg:order-1 lg:col-span-6 p-4 sm:p-7 space-y-2.5 sm:space-y-3.5">
+            <div className="order-2 lg:order-1 lg:col-span-6 p-5 sm:p-8 lg:p-10 flex flex-col justify-center space-y-3 sm:space-y-4">
               {activeSlide.badge && (
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF8A00]">
                   {activeSlide.badge}
                 </p>
               )}
-              <h1 className="text-xl sm:text-3xl font-extrabold leading-tight tracking-tight text-balance">
+              <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-extrabold leading-[1.15] tracking-tight text-balance">
                 {activeSlide.title}
               </h1>
               <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2 max-w-lg">
@@ -197,14 +197,14 @@ export default function Home() {
               <div className="flex items-center gap-2.5 pt-1">
                 <Link
                   to={activeSlide.link || '/shop'}
-                  className="inline-flex items-center gap-1.5 h-9 sm:h-10 px-4 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] transition-colors"
+                  className="inline-flex items-center gap-1.5 h-10 px-5 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] transition-colors whitespace-nowrap shrink-0"
                 >
                   <span>{activeSlide.ctaText || 'Shop Now'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
                 <Link
                   to="/track"
-                  className="inline-flex items-center h-9 sm:h-10 px-3.5 rounded-lg border border-white/25 bg-white/10 text-white text-xs sm:text-sm font-medium hover:bg-white/15"
+                  className="inline-flex items-center h-10 px-4 rounded-lg border border-white/25 bg-white/10 text-white text-xs sm:text-sm font-medium hover:bg-white/15 whitespace-nowrap shrink-0"
                 >
                   {t.trackOrder}
                 </Link>
@@ -232,7 +232,7 @@ export default function Home() {
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex items-center justify-center gap-1.5 pb-2.5 lg:pb-0 lg:absolute lg:bottom-3 lg:left-7">
+              <div className="flex items-center justify-center gap-1.5 pb-2.5 lg:pb-0 lg:absolute lg:bottom-4 lg:left-10">
                 {slides.map((s, idx) => (
                   <button
                     key={s.id}
@@ -250,24 +250,24 @@ export default function Home() {
         </div>
 
         {/* Compact 4-item trust bar */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-3">
-          <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 flex items-center gap-2">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 mt-3">
+          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
             <Truck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11px] font-medium text-[#081B33] truncate">
+            <span className="text-[11.5px] font-medium text-[#081B33] truncate">
               Dhaka {formatBDT(settings?.dhakaDeliveryCharge ?? 60, bnNumbers)} · Nationwide {formatBDT(settings?.outsideDhakaDeliveryCharge ?? 120, bnNumbers)}
             </span>
           </div>
-          <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 flex items-center gap-2">
+          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
             <Smartphone className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11px] font-medium text-[#081B33] truncate">bKash, Nagad, Upay &amp; COD</span>
+            <span className="text-[11.5px] font-medium text-[#081B33] truncate">bKash, Nagad, Upay &amp; COD</span>
           </div>
-          <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 flex items-center gap-2">
+          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
             <ShieldCheck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11px] font-medium text-[#081B33] truncate">100% Authentic Warranty</span>
+            <span className="text-[11.5px] font-medium text-[#081B33] truncate">100% Authentic Warranty</span>
           </div>
-          <div className="bg-white border border-slate-200/80 rounded-xl px-3 py-2 flex items-center gap-2">
+          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
             <Undo2 className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11px] font-medium text-[#081B33] truncate">7-Day Easy Return</span>
+            <span className="text-[11.5px] font-medium text-[#081B33] truncate">7-Day Easy Return</span>
           </div>
         </div>
       </section>

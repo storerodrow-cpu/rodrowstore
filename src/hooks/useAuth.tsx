@@ -4,18 +4,16 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reauthenticateWithCredential,
-  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updateProfile,
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, BOOTSTRAP_ADMIN_EMAIL, db, googleProvider, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, BOOTSTRAP_ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   buildEmailChangeAlertPayload,
   buildPasswordResetNoticePayload,
@@ -29,7 +27,6 @@ interface AuthContextValue {
   authReady: boolean;
   isAdmin: boolean;
   adminRole: AdminRole | null;
-  signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string) => Promise<{ verificationSent: boolean }>;
   resendVerificationEmail: () => Promise<void>;
@@ -42,14 +39,18 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-async function getConfiguredBrevoWorkerUrl(): Promise<string | undefined> {
+async function getBrevoStoreOptions() {
   try {
     const snap = await getDoc(doc(db, 'settings', 'store'));
-    if (!snap.exists()) return undefined;
+    if (!snap.exists()) return { enabled: true };
     const data = snap.data() as Partial<StoreSettings>;
-    return data.brevoEmailWorkerUrl;
+    return {
+      enabled: data.brevoEnabled ?? true,
+      senderEmail: data.brevoSenderEmail,
+      senderName: data.brevoSenderName,
+    };
   } catch {
-    return undefined;
+    return { enabled: true };
   }
 }
 
@@ -85,34 +86,84 @@ function mapFirebaseAuthError(err: unknown, fallback: string): Error {
   return new Error(message);
 }
 
-async function checkAdminRole(firebaseUser: User | null): Promise<AdminRole | null> {
+function isBootstrapAdminEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase());
+}
+
+async function checkAdminRole(
+  firebaseUser: User | null,
+  loadedProfile?: UserProfile | null,
+): Promise<AdminRole | null> {
   if (!firebaseUser || !firebaseUser.emailVerified) return null;
-  if (firebaseUser.email === BOOTSTRAP_ADMIN_EMAIL) return 'super_admin';
+  if (isBootstrapAdminEmail(firebaseUser.email)) return 'super_admin';
+  if (loadedProfile?.role === 'admin') return 'admin';
+
   try {
     const adminSnap = await getDoc(doc(db, 'admins', firebaseUser.uid));
-    if (!adminSnap.exists()) return null;
-    const role = (adminSnap.data() as { role?: AdminRole }).role;
-    return role || 'admin';
+    if (adminSnap.exists()) {
+      const role = (adminSnap.data() as { role?: AdminRole }).role;
+      return role || 'admin';
+    }
   } catch {
-    return null;
+    // ignore fallback lookup failure
   }
+
+  if (!loadedProfile) {
+    try {
+      const userSnap = await getDoc(doc(db, 'users', firebaseUser.uid));
+      if (userSnap.exists() && (userSnap.data() as { role?: string }).role === 'admin') {
+        return 'admin';
+      }
+    } catch {
+      // ignore fallback lookup failure
+    }
+  }
+
+  return null;
 }
 
 async function ensureUserProfile(firebaseUser: User): Promise<UserProfile | null> {
   const isVerifiedCustomer = firebaseUser.emailVerified || Boolean(firebaseUser.phoneNumber);
   if (!isVerifiedCustomer) return null;
+  const isBootstrapAdmin = Boolean(firebaseUser.emailVerified && isBootstrapAdminEmail(firebaseUser.email));
+  if (isBootstrapAdmin) {
+    try {
+      const adminRef = doc(db, 'admins', firebaseUser.uid);
+      const adminSnap = await getDoc(adminRef);
+      if (!adminSnap.exists()) {
+        await setDoc(adminRef, {
+          uid: firebaseUser.uid,
+          email: (firebaseUser.email || BOOTSTRAP_ADMIN_EMAIL).toLowerCase(),
+          role: 'super_admin',
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking sync for Roles & Logs listing
+    }
+  }
+
   const userRef = doc(db, 'users', firebaseUser.uid);
   try {
     const snap = await getDoc(userRef);
     if (snap.exists()) {
       const existing = snap.data() as UserProfile;
+      const patch: Record<string, unknown> = {};
       if (firebaseUser.email && existing.email !== firebaseUser.email) {
+        patch.email = firebaseUser.email;
+      }
+      if (isBootstrapAdmin && existing.role !== 'admin') {
+        patch.role = 'admin';
+      }
+      if (Object.keys(patch).length > 0) {
+        patch.updatedAt = serverTimestamp();
         try {
-          await updateDoc(userRef, {
-            email: firebaseUser.email,
-            updatedAt: serverTimestamp(),
-          });
-          return { ...existing, email: firebaseUser.email };
+          await updateDoc(userRef, patch);
+          return {
+            ...existing,
+            ...(patch.email ? { email: firebaseUser.email! } : {}),
+            ...(patch.role ? { role: 'admin' as const } : {}),
+          };
         } catch {
           return existing;
         }
@@ -121,9 +172,10 @@ async function ensureUserProfile(firebaseUser: User): Promise<UserProfile | null
     }
     const nowIso = new Date().toISOString();
     const referralCode = `RDR${firebaseUser.uid.slice(0, 5).toUpperCase()}`;
+    const resolvedRole: 'admin' | 'customer' = isBootstrapAdmin ? 'admin' : 'customer';
     const newProfilePayload = {
       uid: firebaseUser.uid,
-      name: firebaseUser.displayName?.trim() || 'RODROW Shopper',
+      name: firebaseUser.displayName?.trim() || (isBootstrapAdmin ? 'RODROW Admin' : 'RODROW Shopper'),
       email:
         firebaseUser.email ||
         (firebaseUser.phoneNumber ? `${firebaseUser.phoneNumber.replace(/\+/g, '')}@phone.rodrow.com` : 'shopper@rodrow.com'),
@@ -137,7 +189,7 @@ async function ensureUserProfile(firebaseUser: User): Promise<UserProfile | null
       referralCode,
       walletPoints: 50,
       blocked: false,
-      role: 'customer' as const,
+      role: resolvedRole,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -166,10 +218,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAuthReady(true);
       return;
     }
-    const [detectedRole, loadedProfile] = await Promise.all([
-      checkAdminRole(firebaseUser),
-      ensureUserProfile(firebaseUser).catch(() => null),
-    ]);
+    const loadedProfile = await ensureUserProfile(firebaseUser).catch(() => null);
+    const detectedRole = await checkAdminRole(firebaseUser, loadedProfile);
     setAdminRole(detectedRole);
     setProfile(loadedProfile);
     setAuthReady(true);
@@ -181,14 +231,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     return unsubscribe;
   }, []);
-
-  const signInWithGoogle = async () => {
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      throw mapFirebaseAuthError(err, 'Google sign-in failed.');
-    }
-  };
 
   const signInWithEmail = async (email: string, password: string) => {
     try {
@@ -245,9 +287,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Optional branded Brevo notification (non-blocking)
     void (async () => {
-      const workerUrl = await getConfiguredBrevoWorkerUrl();
+      const brevoOptions = await getBrevoStoreOptions();
       await sendTransactionalEmail(
-        workerUrl,
+        brevoOptions,
         buildPasswordResetNoticePayload({
           toEmail: targetEmail,
           toName: auth.currentUser?.displayName || undefined,
@@ -266,18 +308,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('Enter a different valid email address.');
     }
 
-    const usesPassword = currentUser.providerData.some((p) => p.providerId === 'password');
-    const usesGoogle = currentUser.providerData.some((p) => p.providerId === 'google.com');
-
     try {
-      if (usesPassword && currentUser.email) {
+      if (currentUser.email) {
         if (!currentPassword) {
           throw new Error('Enter your current password to confirm this email change.');
         }
         const cred = EmailAuthProvider.credential(currentUser.email, currentPassword);
         await reauthenticateWithCredential(currentUser, cred);
-      } else if (usesGoogle) {
-        await reauthenticateWithPopup(currentUser, googleProvider);
       }
 
       await verifyBeforeUpdateEmail(currentUser, cleanNewEmail);
@@ -285,18 +322,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw mapFirebaseAuthError(err, 'Unable to start email update.');
     }
 
-    // Optional Brevo security alert to existing email (non-blocking)
-    if (previousEmail) {
+    // Optional Brevo security alert to both previous and new email addresses (non-blocking)
+    const alertTargets = Array.from(
+      new Set([previousEmail.trim(), cleanNewEmail.trim()].filter(Boolean)),
+    );
+    if (alertTargets.length > 0) {
       void (async () => {
-        const workerUrl = await getConfiguredBrevoWorkerUrl();
-        await sendTransactionalEmail(
-          workerUrl,
-          buildEmailChangeAlertPayload({
-            toEmail: previousEmail,
-            toName: currentUser.displayName || undefined,
-            previousEmail,
-            newEmail: cleanNewEmail,
-          }),
+        const brevoOptions = await getBrevoStoreOptions();
+        await Promise.allSettled(
+          alertTargets.map((target) =>
+            sendTransactionalEmail(
+              brevoOptions,
+              buildEmailChangeAlertPayload({
+                toEmail: target,
+                toName: currentUser.displayName || undefined,
+                previousEmail,
+                newEmail: cleanNewEmail,
+              }),
+            ),
+          ),
         );
       })();
     }
@@ -322,7 +366,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authReady,
         isAdmin: Boolean(adminRole),
         adminRole,
-        signInWithGoogle,
         signInWithEmail,
         registerWithEmail,
         resendVerificationEmail,

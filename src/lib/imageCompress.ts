@@ -40,40 +40,13 @@ export async function compressImageToWebP(
   return { blob, dataUrl, width: targetWidth, height: targetHeight };
 }
 
-export async function uploadProductImageToCloudflare(
-  file: File,
-  cloudflareUploadEndpoint?: string,
-): Promise<{ url: string; compressedBytes: number }> {
-  const endpoint = cloudflareUploadEndpoint?.trim();
-  if (!endpoint) {
-    const fallback = await compressImageToWebP(file, 480, 0.7);
-    return { url: fallback.dataUrl, compressedBytes: fallback.blob.size };
-  }
-
-  const { blob } = await compressImageToWebP(file);
-  const formData = new FormData();
-  const safeName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-  formData.append('file', blob, safeName);
-
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    body: formData,
+export async function blobToBase64Payload(blob: Blob): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to encode image payload.'));
+    reader.readAsDataURL(blob);
   });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Cloudflare R2 upload failed (${response.status}): ${text || 'Check Worker CORS'}`);
-  }
-
-  const payload = (await response.json()) as {
-    url?: string;
-    publicUrl?: string;
-    result?: { variants?: string[] };
-  };
-  const resolvedUrl = payload.url || payload.publicUrl || payload.result?.variants?.[0];
-  if (!resolvedUrl) {
-    throw new Error('Cloudflare R2 endpoint did not return an image URL.');
-  }
-
-  return { url: resolvedUrl, compressedBytes: blob.size };
+  const commaIdx = dataUrl.indexOf(',');
+  return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
 }

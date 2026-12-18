@@ -30,7 +30,8 @@ import { createVerifiedReview, useProductReviews } from '../hooks/useReviews';
 import { useProductQuestions } from '../hooks/useStoreExtras';
 import { calculateDeliveryCharge, calculateReviewSummary, findEligibleOrderForProduct } from '../lib/reviews-bridge';
 import { getDiscountPercent, getEffectivePrice } from '../lib/pricing';
-import { uploadImageWithR2Fallback } from '../lib/media';
+import { sanitizeRichDescriptionHtml, stripHtmlToText } from '../lib/sanitizeHtml';
+import { uploadReviewImageToImgBB } from '../lib/media';
 import { db } from '../lib/firebase';
 import { BD_DISTRICTS, formatBDT, formatNumberLocale } from '../lib/format';
 import { useCartStore } from '../store/cartStore';
@@ -45,7 +46,7 @@ export default function ProductDetails() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
-  const { user, profile, authReady, signInWithGoogle } = useAuth();
+  const { user, profile, authReady } = useAuth();
   const { data: product, isLoading } = useProductByIdOrSlug(id);
   const { data: allProducts = [] } = useProducts(false);
   const { data: settings } = useStoreSettings();
@@ -209,12 +210,17 @@ export default function ProductDetails() {
     setReviewError('');
     setUploadingPhoto(true);
     try {
-      const uploaded = await uploadImageWithR2Fallback(file, {
-        uploadEndpoint: settings?.cloudflareUploadEndpoint,
+      const uploaded = await uploadReviewImageToImgBB(file, {
         maxWidth: 420,
-        quality: 0.7,
+        quality: 0.72,
       });
       setReviewImages((prev) => [...prev, uploaded.url].slice(0, 3));
+      pushToast(
+        uploaded.source === 'imgbb'
+          ? 'Review photo uploaded via ImgBB.'
+          : 'Review photo attached (WebP compressed).',
+        'success',
+      );
     } catch (err) {
       setReviewError(err instanceof Error ? err.message : 'Failed to attach review photo.');
     } finally {
@@ -284,11 +290,14 @@ export default function ProductDetails() {
     }
   };
 
+  const plainDescription = stripHtmlToText(product.description);
+  const sanitizedDescriptionHtml = sanitizeRichDescriptionHtml(product.description);
+
   const productSchema = {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: product.name,
-    description: product.description,
+    description: plainDescription,
     brand: { '@type': 'Brand', name: product.brand || 'RODROW' },
     offers: {
       '@type': 'Offer',
@@ -307,7 +316,7 @@ export default function ProductDetails() {
     <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 space-y-8">
       <SeoHead
         title={product.seoTitle || `${product.name} – RODROW Bangladesh`}
-        description={product.seoDescription || product.description.slice(0, 155)}
+        description={product.seoDescription || plainDescription.slice(0, 155)}
         canonicalPath={`/product/${product.slug}`}
         jsonLd={productSchema}
       />
@@ -545,9 +554,19 @@ export default function ProductDetails() {
                 </button>
               </div>
 
-              <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed pt-2 border-t border-slate-100">
-                {product.description}
-              </p>
+              {plainDescription && (
+                <div className="pt-2 border-t border-slate-100 space-y-1">
+                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed line-clamp-3">
+                    {plainDescription}
+                  </p>
+                  <a
+                    href="#description"
+                    className="inline-block text-[11px] font-semibold text-[#FF5500] hover:underline"
+                  >
+                    Read full description ↓
+                  </a>
+                </div>
+              )}
             </div>
 
             {/* District Delivery Estimate & Warranty Card */}
@@ -593,6 +612,19 @@ export default function ProductDetails() {
         </div>
       </div>
 
+      {/* Full-Width Rich Product Description */}
+      {sanitizedDescriptionHtml && (
+        <section id="description" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Product Description &amp; Details</h2>
+          </div>
+          <div
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 rich-description text-sm text-[#081B33]"
+            dangerouslySetInnerHTML={{ __html: sanitizedDescriptionHtml }}
+          />
+        </section>
+      )}
+
       {/* Verified Buyer Reviews */}
       <section id="reviews" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -616,18 +648,11 @@ export default function ProductDetails() {
                   <span>Sign in to verify your purchase. Only buyers of this product can submit a review.</span>
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void signInWithGoogle()}
-                    className="h-9 px-3.5 rounded-lg bg-[#081B33] text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Sign in with Google
-                  </button>
                   <Link
-                    to="/account"
-                    className="inline-flex items-center h-9 px-3.5 rounded-lg border border-slate-300 text-xs font-semibold text-[#081B33]"
+                    to="/login"
+                    className="inline-flex items-center h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold"
                   >
-                    Email / OTP Login
+                    Sign In with Email
                   </Link>
                 </div>
               </div>

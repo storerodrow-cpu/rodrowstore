@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, CheckCircle2, Clock, PackageCheck, Search, Truck, XCircle } from 'lucide-react';
+import { Box, CheckCircle2, Clock, PackageCheck, PauseCircle, Search, Truck, XCircle } from 'lucide-react';
 import { lookupOrderTracking } from '../hooks/useOrders';
 import { formatBDT, formatShortDate } from '../lib/format';
 import type { OrderStatus, OrderTracking } from '../types/store';
@@ -102,9 +102,28 @@ export default function TrackOrder() {
           </div>
 
           {tracking.status === 'cancelled' ? (
-            <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-center gap-3 text-xs sm:text-sm text-red-700">
-              <XCircle className="w-5 h-5 shrink-0" />
-              <span>This order was cancelled. Contact RODROW support if you need help.</span>
+            <div className="p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3 text-xs sm:text-sm text-red-700">
+              <XCircle className="w-5 h-5 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">This order was cancelled.</p>
+                {tracking.statusReason ? (
+                  <p className="text-xs text-red-600">Reason: {tracking.statusReason}</p>
+                ) : (
+                  <p className="text-xs text-red-600">Contact RODROW support if you need help or a payment follow-up.</p>
+                )}
+              </div>
+            </div>
+          ) : tracking.status === 'on_hold' ? (
+            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs sm:text-sm text-amber-900">
+              <PauseCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">This order is currently on hold.</p>
+                <p className="text-xs text-amber-800">
+                  {tracking.statusReason
+                    ? `Note: ${tracking.statusReason}`
+                    : 'Our team is verifying order or payment details and will update you shortly.'}
+                </p>
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5">

@@ -139,11 +139,12 @@ export function validateTrxId(trxId: string, method: PaymentMethodId): boolean {
 }
 
 export const ORDER_STATUS_FLOW: Record<OrderStatus, OrderStatus[]> = {
-  pending: ['confirmed', 'packed', 'shipped', 'cancelled'],
-  confirmed: ['packed', 'shipped', 'cancelled'],
-  packed: ['shipped', 'out_for_delivery', 'cancelled'],
-  shipped: ['out_for_delivery', 'delivered', 'cancelled'],
-  out_for_delivery: ['delivered', 'cancelled'],
+  pending: ['on_hold', 'confirmed', 'packed', 'shipped', 'cancelled'],
+  on_hold: ['pending', 'confirmed', 'packed', 'cancelled'],
+  confirmed: ['on_hold', 'packed', 'shipped', 'cancelled'],
+  packed: ['on_hold', 'shipped', 'out_for_delivery', 'cancelled'],
+  shipped: ['on_hold', 'out_for_delivery', 'delivered', 'cancelled'],
+  out_for_delivery: ['on_hold', 'delivered', 'cancelled'],
   delivered: [],
   cancelled: [],
 };

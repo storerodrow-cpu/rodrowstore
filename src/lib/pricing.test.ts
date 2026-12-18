@@ -125,7 +125,10 @@ test('BD phone and trxId validators handle Bangladeshi formats and Send Money wa
   assert.equal(validateTrxId('', 'cod'), true);
 });
 
-test('order status 6-step workflow supports full lifecycle and prevents illegal backwards transitions', () => {
+test('order status workflow supports full lifecycle including on_hold and prevents illegal backwards transitions', () => {
+  assert.equal(canTransitionOrderStatus('pending', 'on_hold'), true);
+  assert.equal(canTransitionOrderStatus('on_hold', 'confirmed'), true);
+  assert.equal(canTransitionOrderStatus('on_hold', 'cancelled'), true);
   assert.equal(canTransitionOrderStatus('pending', 'confirmed'), true);
   assert.equal(canTransitionOrderStatus('confirmed', 'packed'), true);
   assert.equal(canTransitionOrderStatus('packed', 'out_for_delivery'), true);

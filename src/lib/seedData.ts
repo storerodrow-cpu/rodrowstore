@@ -75,8 +75,10 @@ export const DEFAULT_SETTINGS: StoreSettings = {
     cod: { enabled: true, fee: 5 },
   },
   cloudflareCdnBase: '',
-  cloudflareUploadEndpoint: '',
-  brevoEmailWorkerUrl: '',
+  r2UploadWorkerUrl: '',
+  brevoEnabled: true,
+  brevoSenderEmail: '',
+  brevoSenderName: 'RODROW',
   updatedAt: new Date().toISOString(),
 };
 

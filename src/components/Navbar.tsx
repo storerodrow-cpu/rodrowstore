@@ -5,6 +5,7 @@ import { useCartStore } from '../store/cartStore';
 import { useUiStore } from '../store/uiStore';
 import { useStoreSettings } from '../hooks/useSettings';
 import { useProducts } from '../hooks/useCatalog';
+import { useAuth } from '../hooks/useAuth';
 import { COPY } from '../lib/i18n';
 import { formatNumberLocale } from '../lib/format';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -36,6 +37,7 @@ export function Navbar() {
   } = useUiStore();
   const { data: settings } = useStoreSettings();
   const { data: products = [] } = useProducts(false);
+  const { isAdmin } = useAuth();
 
   const itemCount = items.reduce((acc, item) => acc + item.quantity, 0);
   const t = COPY[language];
@@ -249,6 +251,11 @@ export function Navbar() {
               <NavLink to="/account" className={navLinkClass}>
                 {t.account}
               </NavLink>
+              {isAdmin && (
+                <NavLink to="/admin" className={navLinkClass}>
+                  Admin
+                </NavLink>
+              )}
             </nav>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -343,6 +350,11 @@ export function Navbar() {
             <NavLink to="/account" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
               {t.account}
             </NavLink>
+            {isAdmin && (
+              <NavLink to="/admin" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#FF5500] hover:bg-orange-50">
+                Admin Console
+              </NavLink>
+            )}
           </nav>
         )}
       </header>

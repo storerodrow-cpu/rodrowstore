@@ -45,6 +45,7 @@ export default function Account() {
     user,
     profile,
     authReady,
+    isAdmin,
     resendVerificationEmail,
     reloadUser,
     resetPassword,
@@ -117,7 +118,6 @@ export default function Account() {
 
   const isEmailUnverified = Boolean(user && !user.emailVerified && !user.phoneNumber);
   const hasPasswordProvider = Boolean(user?.providerData.some((p) => p.providerId === 'password'));
-  const hasGoogleProvider = Boolean(user?.providerData.some((p) => p.providerId === 'google.com'));
   const unreadCount = notifications.filter((n) => !n.read).length;
   const savedAddresses = profile?.savedAddresses || [];
   const referralCode = profile?.referralCode || (user ? `RDR${user.uid.slice(0, 5).toUpperCase()}` : 'RDRVIP');
@@ -361,7 +361,16 @@ export default function Account() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C]"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#FF5500]" />
+              <span>Admin Console</span>
+            </Link>
+          )}
           <PWAInstallButton compact />
           <button
             type="button"
@@ -465,12 +474,35 @@ export default function Account() {
                     <span className="text-slate-500">{formatShortDate(order.createdAt)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
-                    <span className="capitalize font-semibold px-2 py-0.5 rounded bg-orange-50 text-[#FF5500]">
+                    <span
+                      className={`capitalize font-semibold px-2.5 py-0.5 rounded-md border ${
+                        order.status === 'delivered'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : order.status === 'cancelled'
+                            ? 'bg-red-50 text-red-700 border-red-200'
+                            : order.status === 'on_hold'
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-orange-50 text-[#FF5500] border-orange-200'
+                      }`}
+                    >
                       {order.status.replace(/_/g, ' ')}
                     </span>
                     <span className="font-mono font-bold text-[#081B33]">{formatBDT(order.total, bnNumbers)}</span>
                   </div>
                 </div>
+
+                {order.statusReason && (order.status === 'on_hold' || order.status === 'cancelled') && (
+                  <p
+                    className={`text-[11px] px-3 py-1.5 rounded-lg border ${
+                      order.status === 'on_hold'
+                        ? 'bg-amber-50 text-amber-900 border-amber-200'
+                        : 'bg-red-50 text-red-700 border-red-200'
+                    }`}
+                  >
+                    <strong>{order.status === 'on_hold' ? 'Hold Note:' : 'Cancellation Reason:'}</strong>{' '}
+                    {order.statusReason}
+                  </p>
+                )}
 
                 <div className="text-xs text-slate-600 space-y-1">
                   {order.items.map((item, idx) => (
@@ -822,15 +854,7 @@ export default function Account() {
                   <ShieldCheck className="w-4 h-4 text-[#FF5500]" />
                   <h2 className="text-base font-bold text-[#081B33]">Account Security &amp; Email</h2>
                 </div>
-                <span className="text-[11px] text-slate-500">
-                  {hasGoogleProvider && hasPasswordProvider
-                    ? 'Google + Email'
-                    : hasGoogleProvider
-                      ? 'Google Sign-In'
-                      : hasPasswordProvider
-                        ? 'Email & Password'
-                        : 'Mobile OTP'}
-                </span>
+                <span className="text-[11px] text-slate-500">Email &amp; Password</span>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -856,7 +880,7 @@ export default function Account() {
                 )}
               </div>
 
-              {(hasPasswordProvider || hasGoogleProvider) && (
+              {user?.email && (
                 <form onSubmit={handleChangeEmail} className="space-y-3 pt-1">
                   <p className="text-xs font-semibold text-[#081B33]">Change Sign-In Email</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -915,11 +939,7 @@ export default function Account() {
                       disabled={updatingEmail}
                       className="h-9 px-4 rounded-xl bg-[#FF5500] text-white text-xs font-semibold hover:bg-[#E04800] cursor-pointer"
                     >
-                      {updatingEmail
-                        ? 'Verifying...'
-                        : hasGoogleProvider && !hasPasswordProvider
-                          ? 'Re-auth with Google & Update Email'
-                          : 'Verify & Update Email'}
+                      {updatingEmail ? 'Verifying...' : 'Verify & Update Email'}
                     </button>
 
                     {hasPasswordProvider && user?.email && (
