@@ -192,6 +192,7 @@
         "paymentMethods": { "type": "object" },
         "cloudflareCdnBase": { "type": "string", "maxLength": 300 },
         "cloudflareUploadEndpoint": { "type": "string", "maxLength": 300 },
+        "brevoEmailWorkerUrl": { "type": "string", "maxLength": 300 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["storeName", "dhakaDeliveryCharge", "outsideDhakaDeliveryCharge", "freeDeliveryThreshold", "paymentMethods", "updatedAt"]

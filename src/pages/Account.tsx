@@ -1,16 +1,21 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   Bell,
   CheckCircle2,
   Copy,
   Gift,
   Heart,
+  KeyRound,
   LogOut,
+  Mail,
   MapPin,
   Package,
   Plus,
+  RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   User as UserIcon,
   XCircle,
@@ -21,7 +26,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useMyOrders } from '../hooks/useOrders';
 import { useProducts } from '../hooks/useCatalog';
 import { markNotificationRead, useMyNotifications } from '../hooks/useStoreExtras';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { db } from '../lib/firebase';
 import { formatBDT, formatNumberLocale, formatShortDate } from '../lib/format';
 import { BD_DIVISIONS, getDistrictsForDivision, getUpazilasForDistrict } from '../lib/bdLocations';
 import { normalizeBdPhone, validateBdPhone } from '../lib/pricing';
@@ -36,7 +41,17 @@ import type { Order, SavedAddress } from '../types/store';
 type AccountTab = 'orders' | 'wishlist' | 'addresses' | 'notifications' | 'profile';
 
 export default function Account() {
-  const { user, profile, authReady, refreshProfile, logout } = useAuth();
+  const {
+    user,
+    profile,
+    authReady,
+    resendVerificationEmail,
+    reloadUser,
+    resetPassword,
+    changeUserEmail,
+    refreshProfile,
+    logout,
+  } = useAuth();
   const { data: orders = [], isLoading: ordersLoading } = useMyOrders(user?.uid, authReady);
   const { data: allProducts = [] } = useProducts(false);
   const { data: notifications = [] } = useMyNotifications(user?.uid);
@@ -50,6 +65,10 @@ export default function Account() {
   const [returnReason, setReturnReason] = useState('');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
+  // Verification banner state
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [reloadingVerify, setReloadingVerify] = useState(false);
+
   // Profile form state
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -58,6 +77,13 @@ export default function Account() {
   const [upazila, setUpazila] = useState('Dhanmondi');
   const [address, setAddress] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Email change & password reset state
+  const [newEmail, setNewEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [updatingEmail, setUpdatingEmail] = useState(false);
+  const [emailChangeStatus, setEmailChangeStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [sendingReset, setSendingReset] = useState(false);
 
   // New Saved Address form state
   const [showAddrForm, setShowAddrForm] = useState(false);
@@ -89,13 +115,48 @@ export default function Account() {
     return allProducts.filter((p) => mergedIds.includes(p.id));
   }, [allProducts, profile?.wishlist, wishlistIds]);
 
+  const isEmailUnverified = Boolean(user && !user.emailVerified && !user.phoneNumber);
+  const hasPasswordProvider = Boolean(user?.providerData.some((p) => p.providerId === 'password'));
+  const hasGoogleProvider = Boolean(user?.providerData.some((p) => p.providerId === 'google.com'));
   const unreadCount = notifications.filter((n) => !n.read).length;
   const savedAddresses = profile?.savedAddresses || [];
   const referralCode = profile?.referralCode || (user ? `RDR${user.uid.slice(0, 5).toUpperCase()}` : 'RDRVIP');
 
+  const handleResendVerification = async () => {
+    setResendingVerify(true);
+    try {
+      await resendVerificationEmail();
+      pushToast(`Verification email sent to ${user?.email}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to resend email.', 'error');
+    } finally {
+      setResendingVerify(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setReloadingVerify(true);
+    try {
+      const verified = await reloadUser();
+      if (verified) {
+        pushToast('Email verified! Your account profile is active.', 'success');
+      } else {
+        pushToast('Email is not verified yet. Check your inbox and click the link.', 'info');
+      }
+    } catch {
+      pushToast('Could not refresh verification status.', 'error');
+    } finally {
+      setReloadingVerify(false);
+    }
+  };
+
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (isEmailUnverified) {
+      pushToast('Verify your email first to save your profile.', 'error');
+      return;
+    }
     if (phone.trim() && !validateBdPhone(phone)) {
       pushToast('Enter a valid BD mobile number (e.g. 01712345678).', 'error');
       return;
@@ -113,11 +174,56 @@ export default function Account() {
         updatedAt: serverTimestamp(),
       });
       await refreshProfile();
-      pushToast('Profile saved.', 'success');
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `users/${user.uid}`);
+      pushToast('Profile & phone saved.', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to save profile.', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangeEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    setEmailChangeStatus(null);
+    if (!user) return;
+    if (isEmailUnverified) {
+      setEmailChangeStatus({
+        type: 'err',
+        text: 'Please verify your current email address before changing to a new one.',
+      });
+      return;
+    }
+
+    setUpdatingEmail(true);
+    try {
+      await changeUserEmail(newEmail, currentPassword);
+      setEmailChangeStatus({
+        type: 'ok',
+        text: `Verification link sent to ${newEmail.trim()}. Click that link to finalize your new email, then click "Refresh" or sign back in.`,
+      });
+      setNewEmail('');
+      setCurrentPassword('');
+      pushToast('Email verification sent to your new address.', 'success');
+    } catch (err) {
+      setEmailChangeStatus({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not update email address.',
+      });
+    } finally {
+      setUpdatingEmail(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!user?.email) return;
+    setSendingReset(true);
+    try {
+      await resetPassword(user.email);
+      pushToast(`Password reset link sent to ${user.email}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to send reset link.', 'error');
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -166,6 +272,10 @@ export default function Account() {
   const handleAddSavedAddress = async (e: FormEvent) => {
     e.preventDefault();
     if (!user) return;
+    if (isEmailUnverified) {
+      pushToast('Verify your email first to save addresses.', 'error');
+      return;
+    }
     if (!validateBdPhone(addrPhone)) {
       pushToast('Enter a valid BD mobile number.', 'error');
       return;
@@ -183,15 +293,19 @@ export default function Account() {
       isDefault: savedAddresses.length === 0,
     };
 
-    const nextAddresses = [...savedAddresses, newItem].slice(0, 6);
-    await updateDoc(doc(db, 'users', user.uid), {
-      savedAddresses: nextAddresses,
-      updatedAt: serverTimestamp(),
-    });
-    await refreshProfile();
-    setShowAddrForm(false);
-    setAddrLine('');
-    pushToast('Address added!', 'success');
+    try {
+      const nextAddresses = [...savedAddresses, newItem].slice(0, 6);
+      await updateDoc(doc(db, 'users', user.uid), {
+        savedAddresses: nextAddresses,
+        updatedAt: serverTimestamp(),
+      });
+      await refreshProfile();
+      setShowAddrForm(false);
+      setAddrLine('');
+      pushToast('Address added!', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to save address.', 'error');
+    }
   };
 
   const handleDeleteAddress = async (id: string) => {
@@ -215,20 +329,32 @@ export default function Account() {
     { id: 'wishlist', label: 'Wishlist', badge: wishlistProducts.length || undefined, icon: Heart },
     { id: 'addresses', label: 'Addresses', badge: savedAddresses.length || undefined, icon: MapPin },
     { id: 'notifications', label: 'Alerts', badge: unreadCount || undefined, icon: Bell },
-    { id: 'profile', label: 'Profile & Rewards', icon: UserIcon },
+    { id: 'profile', label: 'Profile & Security', icon: UserIcon },
   ];
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-6">
-      <SeoHead title="My Account | RODROW" description="Manage your orders, wishlist, saved addresses, and rewards." />
+      <SeoHead title="My Account | RODROW" description="Manage your orders, wishlist, saved addresses, security, and rewards." />
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-[#081B33]">
             {profile?.name || user?.displayName || 'My Account'}
           </h1>
-          <p className="text-xs text-slate-500">
-            {user?.phoneNumber || user?.email} ·{' '}
+          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
+            <span>{user?.phoneNumber || user?.email}</span>
+            {user?.email && !user.phoneNumber && (
+              <span
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                  user.emailVerified
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {user.emailVerified ? 'Verified Email' : 'Email Pending'}
+              </span>
+            )}
+            <span>·</span>
             <span className="font-mono font-semibold text-[#FF5500]">
               {formatNumberLocale(profile?.walletPoints ?? 50, bnNumbers)} pts
             </span>
@@ -247,6 +373,39 @@ export default function Account() {
           </button>
         </div>
       </div>
+
+      {isEmailUnverified && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-xs sm:text-sm font-bold text-amber-900">Verify your email address</p>
+              <p className="text-xs text-amber-800">
+                We sent a confirmation link to <strong className="font-mono">{user?.email}</strong>. Verify your inbox to place orders and sync saved addresses.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={resendingVerify}
+              onClick={() => void handleResendVerification()}
+              className="h-9 px-3 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+            >
+              {resendingVerify ? 'Sending...' : 'Resend Email'}
+            </button>
+            <button
+              type="button"
+              disabled={reloadingVerify}
+              onClick={() => void handleRefreshVerification()}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${reloadingVerify ? 'animate-spin' : ''}`} />
+              <span>I&apos;ve Verified</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Scrollable Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
@@ -557,103 +716,228 @@ export default function Account() {
         </section>
       )}
 
-      {/* PROFILE & REWARDS TAB */}
+      {/* PROFILE & SECURITY TAB */}
       {activeTab === 'profile' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-            <h2 className="text-base font-bold text-[#081B33]">Delivery Profile</h2>
-            <form onSubmit={handleSaveProfile} className="space-y-3.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="lg:col-span-7 space-y-6">
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <h2 className="text-base font-bold text-[#081B33]">Delivery Profile &amp; Phone Number</h2>
+              <form onSubmit={handleSaveProfile} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label htmlFor="acc-name" className="block text-xs font-medium text-slate-700">Full Name</label>
+                    <input
+                      id="acc-name"
+                      type="text"
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="acc-phone" className="block text-xs font-medium text-slate-700">Mobile Number (BD)</label>
+                    <input
+                      id="acc-phone"
+                      type="tel"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="01XXXXXXXXX"
+                      className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="space-y-1">
+                    <label htmlFor="acc-div" className="block text-xs font-medium text-slate-700">Division</label>
+                    <select
+                      id="acc-div"
+                      value={division}
+                      onChange={(e) => {
+                        const d = e.target.value;
+                        const dist = getDistrictsForDivision(d)[0] || 'Dhaka';
+                        setDivision(d);
+                        setDistrict(dist);
+                        setUpazila(getUpazilasForDistrict(d, dist)[0] || 'Sadar');
+                      }}
+                      className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      {BD_DIVISIONS.map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="acc-dist" className="block text-xs font-medium text-slate-700">District</label>
+                    <select
+                      id="acc-dist"
+                      value={district}
+                      onChange={(e) => {
+                        const dist = e.target.value;
+                        setDistrict(dist);
+                        setUpazila(getUpazilasForDistrict(division, dist)[0] || 'Sadar');
+                      }}
+                      className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      {getDistrictsForDivision(division).map((d) => <option key={d} value={d}>{d}</option>)}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label htmlFor="acc-upazila" className="block text-xs font-medium text-slate-700">Upazila</label>
+                    <select
+                      id="acc-upazila"
+                      value={upazila}
+                      onChange={(e) => setUpazila(e.target.value)}
+                      className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      {getUpazilasForDistrict(division, district).map((u) => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                  </div>
+                </div>
+
                 <div className="space-y-1">
-                  <label htmlFor="acc-name" className="block text-xs font-medium text-slate-700">Full Name</label>
-                  <input
-                    id="acc-name"
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                  <label htmlFor="acc-address" className="block text-xs font-medium text-slate-700">Street Address</label>
+                  <textarea
+                    id="acc-address"
+                    rows={2}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className="w-full p-2.5 text-xs border border-slate-300 rounded-lg"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label htmlFor="acc-phone" className="block text-xs font-medium text-slate-700">Mobile (BD)</label>
-                  <input
-                    id="acc-phone"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="01XXXXXXXXX"
-                    className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
+
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="h-10 px-5 rounded-xl bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] cursor-pointer"
+                >
+                  {saving ? 'Saving...' : 'Save Profile & Phone'}
+                </button>
+              </form>
+            </section>
+
+            {/* Account Security: Email Change & Password Reset */}
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#FF5500]" />
+                  <h2 className="text-base font-bold text-[#081B33]">Account Security &amp; Email</h2>
                 </div>
+                <span className="text-[11px] text-slate-500">
+                  {hasGoogleProvider && hasPasswordProvider
+                    ? 'Google + Email'
+                    : hasGoogleProvider
+                      ? 'Google Sign-In'
+                      : hasPasswordProvider
+                        ? 'Email & Password'
+                        : 'Mobile OTP'}
+                </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
-                <div className="space-y-1">
-                  <label htmlFor="acc-div" className="block text-xs font-medium text-slate-700">Division</label>
-                  <select
-                    id="acc-div"
-                    value={division}
-                    onChange={(e) => {
-                      const d = e.target.value;
-                      const dist = getDistrictsForDivision(d)[0] || 'Dhaka';
-                      setDivision(d);
-                      setDistrict(dist);
-                      setUpazila(getUpazilasForDistrict(d, dist)[0] || 'Sadar');
-                    }}
-                    className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
-                  >
-                    {BD_DIVISIONS.map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-slate-500" />
+                  <div>
+                    <p className="text-[11px] text-slate-500">Current Account Email</p>
+                    <p className="font-mono font-semibold text-[#081B33]">
+                      {user?.email || profile?.email || 'No email linked'}
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label htmlFor="acc-dist" className="block text-xs font-medium text-slate-700">District</label>
-                  <select
-                    id="acc-dist"
-                    value={district}
-                    onChange={(e) => {
-                      const dist = e.target.value;
-                      setDistrict(dist);
-                      setUpazila(getUpazilasForDistrict(division, dist)[0] || 'Sadar');
-                    }}
-                    className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
+                {user?.email && (
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      user.emailVerified
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
                   >
-                    {getDistrictsForDivision(division).map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="acc-upazila" className="block text-xs font-medium text-slate-700">Upazila</label>
-                  <select
-                    id="acc-upazila"
-                    value={upazila}
-                    onChange={(e) => setUpazila(e.target.value)}
-                    className="w-full h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
-                  >
-                    {getUpazilasForDistrict(division, district).map((u) => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                </div>
+                    {user.emailVerified ? 'Verified' : 'Unverified'}
+                  </span>
+                )}
               </div>
 
-              <div className="space-y-1">
-                <label htmlFor="acc-address" className="block text-xs font-medium text-slate-700">Street Address</label>
-                <textarea
-                  id="acc-address"
-                  rows={2}
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="w-full p-2.5 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
+              {(hasPasswordProvider || hasGoogleProvider) && (
+                <form onSubmit={handleChangeEmail} className="space-y-3 pt-1">
+                  <p className="text-xs font-semibold text-[#081B33]">Change Sign-In Email</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="acc-new-email" className="block text-xs font-medium text-slate-700">
+                        New Email Address
+                      </label>
+                      <input
+                        id="acc-new-email"
+                        type="email"
+                        required
+                        value={newEmail}
+                        onChange={(e) => setNewEmail(e.target.value)}
+                        placeholder="new-email@example.com"
+                        className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    {hasPasswordProvider && (
+                      <div className="space-y-1">
+                        <label htmlFor="acc-cur-pw" className="block text-xs font-medium text-slate-700">
+                          Current Password
+                        </label>
+                        <input
+                          id="acc-cur-pw"
+                          type="password"
+                          required
+                          value={currentPassword}
+                          onChange={(e) => setCurrentPassword(e.target.value)}
+                          placeholder="Confirm password"
+                          className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                        />
+                      </div>
+                    )}
+                  </div>
 
-              <button
-                type="submit"
-                disabled={saving}
-                className="h-10 px-5 rounded-xl bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] cursor-pointer"
-              >
-                {saving ? 'Saving...' : 'Save Profile'}
-              </button>
-            </form>
-          </section>
+                  {emailChangeStatus && (
+                    <div
+                      className={`p-3 rounded-xl text-xs flex items-start gap-2 border ${
+                        emailChangeStatus.type === 'ok'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border-red-200 text-red-700'
+                      }`}
+                    >
+                      {emailChangeStatus.type === 'ok' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span>{emailChangeStatus.text}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={updatingEmail}
+                      className="h-9 px-4 rounded-xl bg-[#FF5500] text-white text-xs font-semibold hover:bg-[#E04800] cursor-pointer"
+                    >
+                      {updatingEmail
+                        ? 'Verifying...'
+                        : hasGoogleProvider && !hasPasswordProvider
+                          ? 'Re-auth with Google & Update Email'
+                          : 'Verify & Update Email'}
+                    </button>
+
+                    {hasPasswordProvider && user?.email && (
+                      <button
+                        type="button"
+                        disabled={sendingReset}
+                        onClick={() => void handleSendPasswordReset()}
+                        className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#081B33] hover:bg-slate-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>{sendingReset ? 'Sending...' : 'Send Password Reset Email'}</span>
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
+            </section>
+          </div>
 
           <section className="lg:col-span-5 bg-gradient-to-br from-[#081B33] to-[#112E55] text-white rounded-2xl p-5 space-y-4">
             <div className="flex items-center gap-2">

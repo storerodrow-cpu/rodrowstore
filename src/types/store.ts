@@ -249,6 +249,7 @@ export interface StoreSettings {
   };
   cloudflareCdnBase?: string;
   cloudflareUploadEndpoint?: string;
+  brevoEmailWorkerUrl?: string;
   updatedAt: string;
 }
 

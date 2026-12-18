@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
-import { AlertCircle, Mail, Phone, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Mail, Phone, ShieldCheck } from 'lucide-react';
 import { RecaptchaVerifier, signInWithPhoneNumber, type ConfirmationResult } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
@@ -9,12 +9,12 @@ import { useToastStore } from '../store/toastStore';
 import { SeoHead } from '../components/SeoHead';
 
 export default function AuthPage() {
-  const { user, authReady, signInWithGoogle, signInWithEmail, registerWithEmail } = useAuth();
+  const { user, authReady, signInWithGoogle, signInWithEmail, registerWithEmail, resetPassword } = useAuth();
   const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
 
   const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -22,6 +22,7 @@ export default function AuthPage() {
   const [otp, setOtp] = useState('');
   const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
   const [error, setError] = useState('');
+  const [resetSentMessage, setResetSentMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
@@ -58,24 +59,33 @@ export default function AuthPage() {
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setResetSentMessage('');
     setLoading(true);
     try {
+      if (mode === 'forgot') {
+        await resetPassword(email);
+        setResetSentMessage(
+          `Password reset link sent to ${email.trim()}. Check your inbox (and spam folder) to choose a new password.`,
+        );
+        pushToast('Password reset email sent', 'success');
+        return;
+      }
+
       if (mode === 'login') {
         await signInWithEmail(email, password);
+        pushToast('Welcome back to RODROW!', 'success');
       } else {
-        await registerWithEmail(name, email, password);
+        const { verificationSent } = await registerWithEmail(name, email, password);
+        pushToast(
+          verificationSent
+            ? `Account created! Verification link sent to ${email.trim()}.`
+            : 'Account created! Please verify your email in Account settings.',
+          'success',
+        );
       }
-      pushToast('Welcome to RODROW!', 'success');
       navigate('/account');
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed.';
-      if (msg.includes('operation-not-allowed')) {
-        setError(
-          'Email/Password sign-in is not yet enabled in Firebase Console. Use Google Sign-In above, or enable Email/Password under Authentication -> Sign-in method.',
-        );
-      } else {
-        setError(msg);
-      }
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
       setLoading(false);
     }
@@ -148,9 +158,11 @@ export default function AuthPage() {
           <h1 className="text-xl font-bold text-[#081B33]">
             {authMethod === 'phone'
               ? 'Mobile OTP Sign In'
-              : mode === 'login'
-                ? 'Sign In to RODROW'
-                : 'Create Customer Account'}
+              : mode === 'forgot'
+                ? 'Reset Your Password'
+                : mode === 'login'
+                  ? 'Sign In to RODROW'
+                  : 'Create Customer Account'}
           </h1>
           <p className="text-xs text-slate-500">
             Save delivery addresses, track orders live, and collect vouchers &amp; reward points.
@@ -178,6 +190,7 @@ export default function AuthPage() {
             onClick={() => {
               setAuthMethod('email');
               setError('');
+              setResetSentMessage('');
             }}
             className={`h-9 flex items-center justify-center gap-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               authMethod === 'email' ? 'bg-white text-[#081B33] shadow-xs' : 'text-slate-600'
@@ -191,6 +204,7 @@ export default function AuthPage() {
             onClick={() => {
               setAuthMethod('phone');
               setError('');
+              setResetSentMessage('');
             }}
             className={`h-9 flex items-center justify-center gap-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
               authMethod === 'phone' ? 'bg-white text-[#081B33] shadow-xs' : 'text-slate-600'
@@ -209,6 +223,7 @@ export default function AuthPage() {
                 onClick={() => {
                   setMode('login');
                   setError('');
+                  setResetSentMessage('');
                 }}
                 className={`font-semibold pb-1 cursor-pointer ${
                   mode === 'login' ? 'text-[#FF5500] border-b-2 border-[#FF5500]' : 'text-slate-500'
@@ -221,6 +236,7 @@ export default function AuthPage() {
                 onClick={() => {
                   setMode('register');
                   setError('');
+                  setResetSentMessage('');
                 }}
                 className={`font-semibold pb-1 cursor-pointer ${
                   mode === 'register' ? 'text-[#FF5500] border-b-2 border-[#FF5500]' : 'text-slate-500'
@@ -263,21 +279,45 @@ export default function AuthPage() {
                 />
               </div>
 
-              <div className="space-y-1">
-                <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
-                  Password
-                </label>
-                <input
-                  id="auth-password"
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#FF5500]"
-                />
-              </div>
+              {mode !== 'forgot' && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
+                      Password
+                    </label>
+                    {mode === 'login' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot');
+                          setError('');
+                          setResetSentMessage('');
+                        }}
+                        className="text-[11px] font-semibold text-[#FF5500] hover:underline cursor-pointer"
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#FF5500]"
+                  />
+                </div>
+              )}
+
+              {resetSentMessage && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{resetSentMessage}</span>
+                </div>
+              )}
 
               {error && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
@@ -291,8 +331,28 @@ export default function AuthPage() {
                 disabled={loading}
                 className="w-full h-10 px-4 rounded-xl bg-[#FF5500] text-white text-sm font-semibold hover:bg-[#E04800] transition-colors cursor-pointer"
               >
-                {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+                {loading
+                  ? 'Please wait...'
+                  : mode === 'forgot'
+                    ? 'Send Password Reset Link'
+                    : mode === 'login'
+                      ? 'Sign In'
+                      : 'Create Account'}
               </button>
+
+              {mode === 'forgot' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError('');
+                    setResetSentMessage('');
+                  }}
+                  className="w-full text-xs font-medium text-slate-600 hover:text-[#081B33] cursor-pointer"
+                >
+                  Back to Sign In
+                </button>
+              )}
             </form>
           </>
         ) : (

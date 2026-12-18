@@ -76,6 +76,7 @@ export const DEFAULT_SETTINGS: StoreSettings = {
   },
   cloudflareCdnBase: '',
   cloudflareUploadEndpoint: '',
+  brevoEmailWorkerUrl: '',
   updatedAt: new Date().toISOString(),
 };
 

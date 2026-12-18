@@ -28,6 +28,7 @@ import {
 import { formatBDT, generateOrderNumber } from '../lib/format';
 import { verifySendMoneyPayment } from '../lib/payment';
 import { copyText } from '../lib/platform';
+import { buildOrderConfirmationEmailPayload, sendTransactionalEmail } from '../lib/email';
 import type { Coupon, OrderItem, PaymentMethodId, SavedAddress } from '../types/store';
 import { FallbackImage } from '../components/FallbackImage';
 
@@ -36,7 +37,7 @@ export default function Checkout() {
   const { items, clearSelectedItems } = useCartStore();
   const { data: settings } = useStoreSettings();
   const { data: liveProducts = [] } = useProducts(false);
-  const { user, profile, signInWithGoogle } = useAuth();
+  const { user, profile, signInWithGoogle, resendVerificationEmail, reloadUser } = useAuth();
   const { collectedCoupons, bnNumbers } = useUiStore();
   const pushToast = useToastStore((s) => s.push);
 
@@ -212,6 +213,11 @@ export default function Checkout() {
       return;
     }
 
+    if (!user.emailVerified && !user.phoneNumber) {
+      setFormError('Please verify your email address first using the banner above before placing an order.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const orderNumber = generateOrderNumber();
@@ -297,6 +303,29 @@ export default function Checkout() {
         body: `Your order of ${formatBDT(summary.total)} has been placed and is awaiting confirmation.`,
       });
 
+      const receiptEmail = user.email || profile?.email;
+      if (receiptEmail) {
+        void sendTransactionalEmail(
+          settings?.brevoEmailWorkerUrl,
+          buildOrderConfirmationEmailPayload({
+            toEmail: receiptEmail,
+            toName: customerName.trim(),
+            orderNumber,
+            paymentMethod,
+            trxId: paymentMethod !== 'cod' ? trxId.trim().toUpperCase() : undefined,
+            subtotal: summary.subtotal,
+            deliveryCharge: summary.deliveryCharge,
+            codFee: summary.codFee,
+            discount: summary.discount,
+            total: summary.total,
+            district,
+            address: address.trim(),
+            phone: normalizedPhone,
+            items: orderItems,
+          }),
+        );
+      }
+
       clearSelectedItems();
 
       navigate(`/order-success/${orderNumber}`, {
@@ -359,13 +388,57 @@ export default function Checkout() {
               <p className="text-xs text-slate-500">Sign in so your order links to My Orders and live notifications.</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => void signInWithGoogle()}
-            className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Sign in with Google
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              to="/login"
+              className="h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] inline-flex items-center"
+            >
+              Email / Phone Sign In
+            </Link>
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              Sign in with Google
+            </button>
+          </div>
+        </div>
+      )}
+
+      {user && !user.emailVerified && !user.phoneNumber && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-xs sm:text-sm font-semibold text-amber-900">Email verification pending ({user.email})</p>
+              <p className="text-xs text-amber-800">Click the verification link in your email inbox, then tap &quot;I&apos;ve Verified&quot; to place your order.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                void resendVerificationEmail()
+                  .then(() => pushToast('Verification email sent!', 'success'))
+                  .catch((err) => pushToast(err instanceof Error ? err.message : 'Unable to send email', 'error'))
+              }
+              className="h-9 px-3 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 cursor-pointer"
+            >
+              Resend Link
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void reloadUser().then((ok) =>
+                  pushToast(ok ? 'Email verified! You can place your order now.' : 'Still awaiting verification.', ok ? 'success' : 'info'),
+                )
+              }
+              className="h-9 px-3 rounded-lg bg-[#081B33] text-white text-xs font-semibold cursor-pointer"
+            >
+              I&apos;ve Verified
+            </button>
+          </div>
         </div>
       )}
 

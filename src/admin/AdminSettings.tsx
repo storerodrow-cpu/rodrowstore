@@ -245,6 +245,19 @@ export default function AdminSettings() {
             <label className="block text-xs font-medium text-slate-700">Cloudflare R2 Upload Worker URL (Optional)</label>
             <input type="url" value={form.cloudflareUploadEndpoint || ''} onChange={(e) => setForm({ ...form, cloudflareUploadEndpoint: e.target.value })} placeholder="https://upload.rodrow.workers.dev/upload" className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg" />
           </div>
+          <div className="sm:col-span-2 space-y-1">
+            <label className="block text-xs font-medium text-slate-700">Brevo Transactional Email Worker URL (Optional — <code className="font-mono">/send-email</code>)</label>
+            <input
+              type="url"
+              value={form.brevoEmailWorkerUrl || ''}
+              onChange={(e) => setForm({ ...form, brevoEmailWorkerUrl: e.target.value })}
+              placeholder="https://rodrow-email-worker.your-subdomain.workers.dev/send-email"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+            />
+            <p className="text-[11px] text-slate-500">
+              Used for non-blocking order confirmation, password reset notice, and email change security alerts via Brevo. Leave blank to skip without affecting checkout.
+            </p>
+          </div>
         </div>
       </section>
     </form>
