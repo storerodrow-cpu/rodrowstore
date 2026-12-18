@@ -1,0 +1,905 @@
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import {
+  ArrowLeft,
+  Camera,
+  Check,
+  Heart,
+  HelpCircle,
+  Lock,
+  MessageSquarePlus,
+  Minus,
+  PlayCircle,
+  Plus,
+  RotateCcw,
+  Share2,
+  ShieldCheck,
+  ShoppingBag,
+  Star,
+  Truck,
+  X,
+  ZoomIn,
+} from 'lucide-react';
+import { useProductByIdOrSlug, useProducts } from '../hooks/useCatalog';
+import { useStoreSettings } from '../hooks/useSettings';
+import { useAuth } from '../hooks/useAuth';
+import { useMyOrders } from '../hooks/useOrders';
+import { createVerifiedReview, useProductReviews } from '../hooks/useReviews';
+import { useProductQuestions } from '../hooks/useStoreExtras';
+import { calculateDeliveryCharge, calculateReviewSummary, findEligibleOrderForProduct } from '../lib/reviews-bridge';
+import { getDiscountPercent, getEffectivePrice } from '../lib/pricing';
+import { uploadImageWithR2Fallback } from '../lib/media';
+import { db } from '../lib/firebase';
+import { BD_DISTRICTS, formatBDT, formatNumberLocale } from '../lib/format';
+import { useCartStore } from '../store/cartStore';
+import { useUiStore } from '../store/uiStore';
+import { useToastStore } from '../store/toastStore';
+import { FallbackImage } from '../components/FallbackImage';
+import { ProductCard } from '../components/ProductCard';
+import { SeoHead } from '../components/SeoHead';
+
+export default function ProductDetails() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const { user, profile, authReady, signInWithGoogle } = useAuth();
+  const { data: product, isLoading } = useProductByIdOrSlug(id);
+  const { data: allProducts = [] } = useProducts(false);
+  const { data: settings } = useStoreSettings();
+  const { data: reviews = [], isLoading: reviewsLoading } = useProductReviews(product?.id);
+  const { data: questions = [] } = useProductQuestions(product?.id);
+  const { data: myOrders = [], isLoading: ordersLoading } = useMyOrders(user?.uid, authReady);
+
+  const addItem = useCartStore((s) => s.addItem);
+  const { language, bnNumbers, wishlistIds, recentlyViewedIds, toggleWishlist, trackViewedProduct } = useUiStore();
+  const pushToast = useToastStore((s) => s.push);
+
+  const [selectedImage, setSelectedImage] = useState(0);
+  const [selectedVariant, setSelectedVariant] = useState<string | undefined>(undefined);
+  const [quantity, setQuantity] = useState(1);
+  const [deliveryDistrict, setDeliveryDistrict] = useState('Dhaka');
+  const [zoomOpen, setZoomOpen] = useState(false);
+
+  // Review state
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [reviewImages, setReviewImages] = useState<string[]>([]);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [reviewSuccess, setReviewSuccess] = useState(false);
+
+  // Q&A state
+  const [questionText, setQuestionText] = useState('');
+  const [submittingQuestion, setSubmittingQuestion] = useState(false);
+
+  const touchStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    setSelectedImage(0);
+    setQuantity(1);
+    setSelectedVariant(product?.variants?.[0]);
+    setReviewError('');
+    setReviewSuccess(false);
+    if (product?.id) {
+      trackViewedProduct(product.id);
+    }
+  }, [product?.id]);
+
+  const activeVariantObj = useMemo(() => {
+    if (!product?.variantOptions || !selectedVariant) return null;
+    return product.variantOptions.find((v) => v.name === selectedVariant) || null;
+  }, [product, selectedVariant]);
+
+  const activeGallery = useMemo(() => {
+    if (!product) return [];
+    const base = [...product.images];
+    if (activeVariantObj?.image && !base.includes(activeVariantObj.image)) {
+      base.unshift(activeVariantObj.image);
+    }
+    return base;
+  }, [product, activeVariantObj]);
+
+  if (isLoading) {
+    return (
+      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="aspect-square rounded-2xl bg-slate-200/70 animate-pulse" />
+        <div className="space-y-3">
+          <div className="h-7 w-2/3 bg-slate-200/70 rounded animate-pulse" />
+          <div className="h-5 w-1/3 bg-slate-200/70 rounded animate-pulse" />
+          <div className="h-28 bg-slate-200/70 rounded animate-pulse" />
+        </div>
+      </div>
+    );
+  }
+
+  if (!product) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+        <h1 className="text-xl font-bold text-[#081B33]">Product Not Found</h1>
+        <p className="text-xs text-slate-500">This item may have been removed or is temporarily unavailable.</p>
+        <Link
+          to="/shop"
+          className="inline-flex items-center justify-center h-10 px-5 rounded-lg bg-[#081B33] text-white text-xs font-semibold"
+        >
+          Back to Shop
+        </Link>
+      </div>
+    );
+  }
+
+  const effectiveBasePrice = activeVariantObj?.price ?? product.price;
+  const effectiveSalePrice = activeVariantObj?.salePrice !== undefined ? activeVariantObj.salePrice : product.salePrice;
+  const effectiveStock = activeVariantObj?.stock !== undefined ? activeVariantObj.stock : product.stock;
+  const effectivePrice = getEffectivePrice({ price: effectiveBasePrice, salePrice: effectiveSalePrice });
+  const discountPct = getDiscountPercent({ price: effectiveBasePrice, salePrice: effectiveSalePrice });
+  const isOutOfStock = effectiveStock <= 0;
+
+  const activeImage = activeGallery[selectedImage] || activeGallery[0];
+  const related = allProducts.filter((p) => p.id !== product.id && p.categoryId === product.categoryId).slice(0, 4);
+  const recentlyViewed = recentlyViewedIds
+    .filter((vid) => vid !== product.id)
+    .map((vid) => allProducts.find((p) => p.id === vid))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p))
+    .slice(0, 4);
+
+  const reviewSummary = calculateReviewSummary(reviews);
+  const displayRating = reviewSummary.totalReviews > 0 ? reviewSummary.averageRating : (product.ratingAvg || 4.8);
+  const displayReviewCount = reviewSummary.totalReviews > 0 ? reviewSummary.totalReviews : (product.ratingCount || 0);
+  const eligibleOrder = user ? findEligibleOrderForProduct(myOrders, product.id) : null;
+  const alreadyReviewed = Boolean(user && reviews.some((r) => r.uid === user.uid));
+  const wishlisted = wishlistIds.includes(product.id);
+
+  const estimatedDeliveryFee = calculateDeliveryCharge(effectivePrice * quantity, deliveryDistrict, {
+    dhakaDeliveryCharge: settings?.dhakaDeliveryCharge ?? 60,
+    outsideDhakaDeliveryCharge: settings?.outsideDhakaDeliveryCharge ?? 120,
+    freeDeliveryThreshold: settings?.freeDeliveryThreshold ?? 3500,
+    districtCharges: settings?.districtCharges,
+  });
+  const estimatedEta = deliveryDistrict === 'Dhaka' ? 'Tomorrow – 48 hours' : '2 – 4 business days';
+
+  const handleAdd = () => {
+    if (isOutOfStock) return;
+    addItem(product, quantity, selectedVariant, {
+      price: effectiveBasePrice,
+      salePrice: effectiveSalePrice,
+      stock: effectiveStock,
+      image: activeImage,
+    });
+    pushToast(`Added ${quantity} × ${product.name} to bag`, 'success');
+  };
+
+  const handleBuyNow = () => {
+    if (isOutOfStock) return;
+    addItem(product, quantity, selectedVariant, {
+      price: effectiveBasePrice,
+      salePrice: effectiveSalePrice,
+      stock: effectiveStock,
+      image: activeImage,
+    });
+    navigate('/checkout');
+  };
+
+  const handleShare = async () => {
+    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        await navigator.share({ title: product.name, url: shareUrl });
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(shareUrl);
+        pushToast('Product link copied to clipboard', 'success');
+      }
+    } catch {
+      // user cancelled share sheet
+    }
+  };
+
+  const handleReviewPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !user) return;
+    if (reviewImages.length >= 3) {
+      setReviewError('You can attach up to 3 photos per review.');
+      return;
+    }
+
+    setReviewError('');
+    setUploadingPhoto(true);
+    try {
+      const uploaded = await uploadImageWithR2Fallback(file, {
+        uploadEndpoint: settings?.cloudflareUploadEndpoint,
+        maxWidth: 420,
+        quality: 0.7,
+      });
+      setReviewImages((prev) => [...prev, uploaded.url].slice(0, 3));
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Failed to attach review photo.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
+  const handleSubmitReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user || !eligibleOrder) return;
+    if (comment.trim().length < 5) {
+      setReviewError('Please write at least 5 characters in your review.');
+      return;
+    }
+
+    setReviewError('');
+    setSubmittingReview(true);
+    try {
+      await createVerifiedReview({
+        productId: product.id,
+        uid: user.uid,
+        userName: profile?.name || user.displayName || 'Verified Buyer',
+        orderId: eligibleOrder.id,
+        rating,
+        comment,
+        images: reviewImages,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['product-reviews', product.id] });
+      setComment('');
+      setReviewImages([]);
+      setReviewSuccess(true);
+      pushToast('Review published', 'success');
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Could not publish your review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
+
+  const handleAskQuestion = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      pushToast('Please sign in to ask a question', 'info');
+      return;
+    }
+    if (questionText.trim().length < 4) {
+      pushToast('Question must be at least 4 characters', 'error');
+      return;
+    }
+    setSubmittingQuestion(true);
+    try {
+      const qId = `q-${Date.now().toString(36)}`;
+      await setDoc(doc(db, 'productQuestions', qId), {
+        productId: product.id,
+        uid: user.uid,
+        userName: profile?.name || user.displayName || 'Shopper',
+        question: questionText.trim().slice(0, 500),
+        createdAt: serverTimestamp(),
+      });
+      setQuestionText('');
+      await queryClient.invalidateQueries({ queryKey: ['product-questions', product.id] });
+      pushToast('Question submitted to seller', 'success');
+    } catch {
+      pushToast('Could not submit question right now', 'error');
+    } finally {
+      setSubmittingQuestion(false);
+    }
+  };
+
+  const productSchema = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    description: product.description,
+    brand: { '@type': 'Brand', name: product.brand || 'RODROW' },
+    offers: {
+      '@type': 'Offer',
+      priceCurrency: 'BDT',
+      price: effectivePrice,
+      availability: isOutOfStock ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
+    },
+    aggregateRating: {
+      '@type': 'AggregateRating',
+      ratingValue: displayRating,
+      reviewCount: Math.max(1, displayReviewCount),
+    },
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 space-y-8">
+      <SeoHead
+        title={product.seoTitle || `${product.name} – RODROW Bangladesh`}
+        description={product.seoDescription || product.description.slice(0, 155)}
+        canonicalPath={`/product/${product.slug}`}
+        jsonLd={productSchema}
+      />
+
+      <div>
+        <div className="flex items-center justify-between mb-3">
+          <Link
+            to="/shop"
+            className="inline-flex items-center gap-1.5 h-9 text-xs font-medium text-slate-500 hover:text-[#081B33]"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back to Shop</span>
+          </Link>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                const added = toggleWishlist(product.id);
+                pushToast(added ? 'Saved to wishlist' : 'Removed from wishlist', 'info');
+              }}
+              aria-label="Toggle wishlist"
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#081B33] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Heart className={`w-3.5 h-3.5 ${wishlisted ? 'fill-[#FF5500] text-[#FF5500]' : ''}`} />
+              <span>{wishlisted ? 'Saved' : 'Wishlist'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              aria-label="Share product"
+              className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#081B33] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>Share</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Gallery with Swipe + Zoom */}
+          <div className="lg:col-span-6 space-y-2.5 lg:sticky lg:top-24">
+            <div
+              className="aspect-square sm:aspect-[4/3] rounded-2xl overflow-hidden bg-white border border-slate-200 relative group cursor-zoom-in"
+              onClick={() => setZoomOpen(true)}
+              onTouchStart={(e) => {
+                touchStartX.current = e.touches[0]?.clientX ?? null;
+              }}
+              onTouchEnd={(e) => {
+                if (touchStartX.current === null || activeGallery.length <= 1) return;
+                const diff = e.changedTouches[0]?.clientX - touchStartX.current;
+                if (diff > 40) setSelectedImage((i) => (i - 1 + activeGallery.length) % activeGallery.length);
+                if (diff < -40) setSelectedImage((i) => (i + 1) % activeGallery.length);
+                touchStartX.current = null;
+              }}
+            >
+              <FallbackImage
+                src={activeImage}
+                alt={product.name}
+                loading="eager"
+                className="w-full h-full object-cover"
+              />
+              {discountPct > 0 && (
+                <span className="absolute top-3 left-3 bg-[#FF5500] text-white text-[11px] font-bold px-2 py-0.5 rounded tabular-nums">
+                  -{discountPct}%
+                </span>
+              )}
+              <span className="absolute bottom-3 right-3 w-8 h-8 rounded-lg bg-black/55 text-white flex items-center justify-center">
+                <ZoomIn className="w-4 h-4" />
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {activeGallery.map((img, idx) => (
+                <button
+                  key={`${img}-${idx}`}
+                  type="button"
+                  onClick={() => setSelectedImage(idx)}
+                  aria-label={`View image ${idx + 1}`}
+                  className={`w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
+                    selectedImage === idx ? 'border-[#FF5500]' : 'border-slate-200 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  <FallbackImage src={img} alt={`${product.name} thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
+                </button>
+              ))}
+              {product.videoUrl && (
+                <a
+                  href={product.videoUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-16 h-16 rounded-xl border border-slate-300 bg-slate-900 text-white flex flex-col items-center justify-center gap-1 text-[10px] font-semibold shrink-0"
+                >
+                  <PlayCircle className="w-5 h-5 text-[#FF5500]" />
+                  <span>Video</span>
+                </a>
+              )}
+            </div>
+          </div>
+
+          {/* Purchase & Delivery Module */}
+          <div className="lg:col-span-6 space-y-4">
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                  <span className="font-semibold text-[#081B33]">
+                    {product.brand || 'RODROW'} · {product.categoryName}
+                  </span>
+                  <span
+                    className={
+                      isOutOfStock
+                        ? 'text-red-600 font-bold'
+                        : effectiveStock <= 5
+                          ? 'text-amber-600 font-bold'
+                          : 'text-emerald-700 font-semibold'
+                    }
+                  >
+                    {isOutOfStock
+                      ? 'Out of Stock'
+                      : effectiveStock <= 5
+                        ? `Only ${effectiveStock} left!`
+                        : `In Stock (${effectiveStock})`}
+                  </span>
+                </div>
+
+                <h1 className="text-lg sm:text-2xl font-bold text-[#081B33] leading-snug">
+                  {language === 'bn' && product.nameBn ? product.nameBn : product.name}
+                </h1>
+
+                <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                  <a href="#reviews" className="inline-flex items-center gap-1 font-medium text-[#081B33] hover:text-[#FF5500]">
+                    <Star className="w-3.5 h-3.5 fill-[#FF5500] text-[#FF5500]" />
+                    <span className="font-bold tabular-nums">{displayRating.toFixed(1)}</span>
+                    <span className="text-slate-500 tabular-nums">({displayReviewCount} reviews)</span>
+                  </a>
+                  <span className="text-slate-300">|</span>
+                  <a href="#qa" className="text-slate-500 hover:text-[#081B33]">
+                    {questions.length} Answered Questions
+                  </a>
+                  {typeof product.soldCount === 'number' && product.soldCount > 0 && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-slate-600 tabular-nums">{product.soldCount} sold</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-baseline gap-2.5 pb-3 border-b border-slate-100">
+                <span className="text-2xl font-extrabold font-mono tabular-nums text-[#FF5500]">
+                  {formatBDT(effectivePrice, bnNumbers)}
+                </span>
+                {discountPct > 0 && (
+                  <>
+                    <span className="text-sm font-mono tabular-nums text-slate-400 line-through">
+                      {formatBDT(effectiveBasePrice, bnNumbers)}
+                    </span>
+                    <span className="text-xs font-bold text-[#081B33] bg-orange-50 px-2 py-0.5 rounded">
+                      Save {discountPct}%
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {product.variants && product.variants.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-[#081B33]">
+                    Select Option: <span className="text-[#FF5500]">{selectedVariant}</span>
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {product.variants.map((variant) => {
+                      const active = selectedVariant === variant;
+                      return (
+                        <button
+                          key={variant}
+                          type="button"
+                          onClick={() => setSelectedVariant(variant)}
+                          className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#081B33] bg-[#081B33] text-white'
+                              : 'border-slate-300 bg-white text-[#081B33] hover:border-slate-400'
+                          }`}
+                        >
+                          {active && <Check className="w-3 h-3 text-[#FF5500]" />}
+                          <span>{variant}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2.5">
+                <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden h-10">
+                  <button
+                    type="button"
+                    disabled={quantity <= 1}
+                    onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                    aria-label="Decrease quantity"
+                    className="w-10 h-10 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="px-3 text-xs font-mono tabular-nums font-bold text-[#081B33]">
+                    {formatNumberLocale(quantity, bnNumbers)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isOutOfStock || quantity >= effectiveStock}
+                    onClick={() => setQuantity((q) => Math.min(effectiveStock, q + 1))}
+                    aria-label="Increase quantity"
+                    className="w-10 h-10 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isOutOfStock}
+                  onClick={handleAdd}
+                  className="flex-1 h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-[#081B33] text-white text-xs sm:text-sm font-semibold hover:bg-[#102A4C] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                >
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>{isOutOfStock ? 'Out of Stock' : 'Add to Bag'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isOutOfStock}
+                  onClick={handleBuyNow}
+                  className="flex-1 h-10 inline-flex items-center justify-center px-4 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                >
+                  Buy Now
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed pt-2 border-t border-slate-100">
+                {product.description}
+              </p>
+            </div>
+
+            {/* District Delivery Estimate & Warranty Card */}
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-[#081B33] flex items-center gap-1.5">
+                  <Truck className="w-4 h-4 text-[#FF5500]" /> Delivery Options
+                </span>
+                <select
+                  aria-label="Check delivery charge by district"
+                  value={deliveryDistrict}
+                  onChange={(e) => setDeliveryDistrict(e.target.value)}
+                  className="h-8 px-2 border border-slate-300 rounded-lg text-xs font-medium bg-white"
+                >
+                  {BD_DISTRICTS.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between bg-slate-50 rounded-lg p-2.5">
+                <div>
+                  <p className="font-semibold text-[#081B33]">Standard Delivery ({deliveryDistrict})</p>
+                  <p className="text-[11px] text-slate-500">Est. arrival: {estimatedEta}</p>
+                </div>
+                <span className="font-mono font-bold text-[#081B33]">
+                  {estimatedDeliveryFee === 0 ? 'Free' : formatBDT(estimatedDeliveryFee, bnNumbers)}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-slate-600">
+                <div className="flex items-start gap-1.5">
+                  <RotateCcw className="w-3.5 h-3.5 text-[#FF5500] shrink-0 mt-0.5" />
+                  <span>{product.returnPolicy || '7-day easy replacement & return'}</span>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#FF5500] shrink-0 mt-0.5" />
+                  <span>{product.warrantyInfo || '100% Authentic · Quality Checked'}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Verified Buyer Reviews */}
+      <section id="reviews" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Verified Buyer Reviews</h2>
+            <p className="text-xs text-slate-500">
+              {reviewSummary.totalReviews > 0
+                ? `${reviewSummary.averageRating}/5 average from ${reviewSummary.totalReviews} verified order${reviewSummary.totalReviews === 1 ? '' : 's'}`
+                : 'Only customers who ordered this item can post a review & photos.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 space-y-3.5">
+            <h3 className="text-sm font-bold text-[#081B33]">Write a Review</h3>
+            {!user ? (
+              <div className="space-y-3 text-xs text-slate-600">
+                <p className="flex items-start gap-2">
+                  <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <span>Sign in to verify your purchase. Only buyers of this product can submit a review.</span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void signInWithGoogle()}
+                    className="h-9 px-3.5 rounded-lg bg-[#081B33] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Sign in with Google
+                  </button>
+                  <Link
+                    to="/account"
+                    className="inline-flex items-center h-9 px-3.5 rounded-lg border border-slate-300 text-xs font-semibold text-[#081B33]"
+                  >
+                    Email / OTP Login
+                  </Link>
+                </div>
+              </div>
+            ) : ordersLoading ? (
+              <p className="text-xs text-slate-500">Verifying your purchase history...</p>
+            ) : alreadyReviewed || reviewSuccess ? (
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                Thank you. Your verified review has been published.
+              </div>
+            ) : !eligibleOrder ? (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 space-y-1">
+                <p className="font-semibold text-[#081B33] flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#FF5500]" /> Verified Purchase Required
+                </p>
+                <p>You can only review products you have ordered with this account.</p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitReview} className="space-y-3">
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Verified order ({eligibleOrder.orderNumber})
+                </p>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setRating(n)}
+                      aria-label={`Rate ${n} stars`}
+                      className="w-9 h-9 flex items-center justify-center rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Star className={`w-5 h-5 ${n <= rating ? 'fill-[#FF5500] text-[#FF5500]' : 'text-slate-300'}`} />
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                  placeholder="Share build quality, sizing, delivery speed..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#FF5500]"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">Customer Photos (max 3)</span>
+                  <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 text-xs font-semibold text-[#081B33] hover:bg-slate-50 cursor-pointer">
+                    <Camera className="w-3.5 h-3.5 text-[#FF5500]" />
+                    <span>{uploadingPhoto ? 'Uploading...' : 'Add Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingPhoto || reviewImages.length >= 3}
+                      onChange={handleReviewPhotoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {reviewImages.length > 0 && (
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {reviewImages.map((imgUrl, idx) => (
+                      <div key={`${imgUrl}-${idx}`} className="relative w-14 h-14 rounded-lg overflow-hidden border border-slate-200">
+                        <FallbackImage src={imgUrl} alt={`Review photo ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setReviewImages((prev) => prev.filter((_, i) => i !== idx))}
+                          aria-label="Remove photo"
+                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 text-white flex items-center justify-center"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {reviewError && <p className="text-xs text-red-600">{reviewError}</p>}
+
+                <button
+                  type="submit"
+                  disabled={submittingReview || uploadingPhoto}
+                  className="w-full h-10 rounded-lg bg-[#FF5500] text-white text-xs font-semibold hover:bg-[#E04800] disabled:opacity-50 cursor-pointer"
+                >
+                  {submittingReview ? 'Submitting...' : 'Submit Verified Review'}
+                </button>
+              </form>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 space-y-3">
+            {reviewsLoading ? (
+              <div className="h-24 rounded-xl bg-slate-200/70 animate-pulse" />
+            ) : reviews.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-xs text-slate-500">
+                No verified buyer reviews yet for this product.
+              </div>
+            ) : (
+              reviews.map((rev) => (
+                <article key={rev.id} className="bg-white border border-slate-200 rounded-xl p-4 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-[#081B33]">{rev.userName}</span>
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
+                          <Check className="w-2.5 h-2.5" /> Verified Buyer
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(rev.createdAt).toLocaleDateString('en-BD')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Star
+                          key={star}
+                          className={`w-3.5 h-3.5 ${star <= rev.rating ? 'fill-[#FF5500] text-[#FF5500]' : 'text-slate-200'}`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">{rev.comment}</p>
+                  {rev.images && rev.images.length > 0 && (
+                    <div className="flex items-center gap-2 flex-wrap pt-1">
+                      {rev.images.map((imgUrl, idx) => (
+                        <a key={`${imgUrl}-${idx}`} href={imgUrl} target="_blank" rel="noreferrer" className="w-16 h-16 rounded-lg overflow-hidden border border-slate-200">
+                          <FallbackImage src={imgUrl} alt={`Customer photo ${idx + 1}`} className="w-full h-full object-cover" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                  {rev.adminReply && (
+                    <div className="bg-slate-50 border-l-2 border-[#FF5500] px-3 py-2 text-[11px] text-slate-700">
+                      <strong className="text-[#081B33]">Seller Reply:</strong> {rev.adminReply}
+                    </div>
+                  )}
+                </article>
+              ))
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Customer Q&A Section */}
+      <section id="qa" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-4">
+        <div className="flex items-center gap-2">
+          <HelpCircle className="w-4 h-4 text-[#FF5500]" />
+          <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Questions &amp; Answers ({questions.length})</h2>
+        </div>
+
+        <form onSubmit={handleAskQuestion} className="flex gap-2">
+          <input
+            type="text"
+            value={questionText}
+            onChange={(e) => setQuestionText(e.target.value)}
+            placeholder={user ? 'Ask a question about sizing, compatibility, or delivery...' : 'Sign in to ask the seller a question'}
+            className="flex-1 h-10 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#FF5500]"
+          />
+          <button
+            type="submit"
+            disabled={submittingQuestion || !user}
+            className="h-10 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] disabled:opacity-45 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <span>Ask</span>
+          </button>
+        </form>
+
+        <div className="space-y-2.5">
+          {questions.length === 0 ? (
+            <p className="text-xs text-slate-500">No questions asked yet for this item.</p>
+          ) : (
+            questions.map((q) => (
+              <div key={q.id} className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2 text-xs">
+                <div className="flex items-start gap-2">
+                  <span className="font-bold text-[#FF5500]">Q:</span>
+                  <div className="flex-1">
+                    <p className="font-semibold text-[#081B33]">{q.question}</p>
+                    <p className="text-[10px] text-slate-400">Asked by {q.userName}</p>
+                  </div>
+                </div>
+                {q.answer ? (
+                  <div className="flex items-start gap-2 bg-slate-50 rounded-lg p-2.5">
+                    <span className="font-bold text-emerald-700">A:</span>
+                    <div className="flex-1">
+                      <p className="text-slate-700">{q.answer}</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5">{q.answeredBy || 'RODROW Official Store'}</p>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-400 pl-5">Awaiting seller reply...</p>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Related Products */}
+      {related.length > 0 && (
+        <section className="space-y-3 pt-6 border-t border-slate-200">
+          <h2 className="text-base font-bold text-[#081B33]">Related Products</h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+            {related.map((item) => (
+              <ProductCard key={item.id} product={item} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Recently Viewed */}
+      {recentlyViewed.length > 0 && (
+        <section className="space-y-3 pt-6 border-t border-slate-200">
+          <h2 className="text-base font-bold text-[#081B33]">Recently Viewed</h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+            {recentlyViewed.map((item) => (
+              <ProductCard key={item.id} product={item} />
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Mobile Sticky Bottom Buy Bar */}
+      <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-3 pt-2 pb-2 safe-bottom flex items-center justify-between gap-2.5">
+        <div>
+          <p className="text-[10px] text-slate-500">Total</p>
+          <p className="text-sm font-bold font-mono tabular-nums text-[#FF5500]">
+            {formatBDT(effectivePrice * quantity, bnNumbers)}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={isOutOfStock}
+            onClick={handleAdd}
+            className="h-10 px-3.5 rounded-lg bg-[#081B33] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Add to Bag
+          </button>
+          <button
+            type="button"
+            disabled={isOutOfStock}
+            onClick={handleBuyNow}
+            className="h-10 px-4 rounded-lg bg-[#FF5500] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
+          >
+            Buy Now
+          </button>
+        </div>
+      </div>
+
+      {/* Image Zoom Lightbox Modal */}
+      {zoomOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setZoomOpen(false)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomOpen(false)}
+            aria-label="Close zoom preview"
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 text-white flex items-center justify-center"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={activeImage}
+            alt={product.name}
+            className="max-h-[85vh] max-w-full rounded-xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

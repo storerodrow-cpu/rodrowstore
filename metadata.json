@@ -1,0 +1,6 @@
+{
+  "name": "RODROW",
+  "description": "RODROW — Modern Bangladeshi e-commerce storefront with bKash, Nagad, Rocket & Cash on Delivery checkout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

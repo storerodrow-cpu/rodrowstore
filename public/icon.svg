@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#081B33" />
+  <rect x="76" y="76" width="360" height="360" rx="84" fill="#FF5500" />
+  <path d="M180 184c0-42 34-76 76-76s76 34 76 76h-32c0-24.3-19.7-44-44-44s-44 19.7-44 44h-32z" fill="#FFFFFF" />
+  <text x="256" y="328" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="184" fill="#FFFFFF">R</text>
+</svg>
