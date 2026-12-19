@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Check, CheckCircle2, Copy, Lock, MapPin, ShieldCheck, Tag, Truck } from 'lucide-react';
 import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
@@ -28,7 +28,8 @@ import {
 import { formatBDT, generateOrderNumber } from '../lib/format';
 import { verifySendMoneyPayment } from '../lib/payment';
 import { copyText } from '../lib/platform';
-import { buildOrderConfirmationEmailPayload, sendTransactionalEmail } from '../lib/email';
+import { buildOrderConfirmationEmailPayload } from '../lib/email';
+import { sendOrderEmailViaServer } from '../lib/emailClient';
 import type { Coupon, OrderItem, PaymentMethodId, SavedAddress } from '../types/store';
 import { FallbackImage } from '../components/FallbackImage';
 
@@ -61,6 +62,8 @@ export default function Checkout() {
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const profilePrefilledRef = useRef(false);
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
 
   const savedAddresses = profile?.savedAddresses || [];
 
@@ -71,20 +74,30 @@ export default function Checkout() {
     setDistrict(addr.district || 'Dhaka');
     setUpazila(addr.upazila || 'Sadar');
     setAddress(addr.address);
+    profilePrefilledRef.current = true;
   };
 
   useEffect(() => {
+    if (profilePrefilledRef.current) return;
     if (profile) {
-      if (!customerName && profile.name) setCustomerName(profile.name);
-      if (!phone && profile.phone) setPhone(profile.phone);
-      if (!address && profile.address) setAddress(profile.address);
+      if (profile.name) setCustomerName(profile.name);
+      if (profile.phone) setPhone(profile.phone);
+      if (profile.address) setAddress(profile.address);
       if (profile.division) setDivision(profile.division);
       if (profile.district) setDistrict(profile.district);
       if (profile.upazila) setUpazila(profile.upazila);
-    } else if (user?.displayName && !customerName) {
+      profilePrefilledRef.current = true;
+    } else if (user?.displayName) {
       setCustomerName(user.displayName);
+      profilePrefilledRef.current = true;
     }
   }, [profile, user]);
+
+  useEffect(() => {
+    if (formError && errorBannerRef.current) {
+      errorBannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [formError]);
 
   const districtsList = useMemo(() => getDistrictsForDivision(division), [division]);
   const upazilasList = useMemo(() => getUpazilasForDistrict(division, district), [division, district]);
@@ -305,11 +318,15 @@ export default function Checkout() {
 
       const receiptEmail = user.email || profile?.email;
       if (receiptEmail) {
-        void sendTransactionalEmail(
+        void sendOrderEmailViaServer(
           {
             enabled: settings?.brevoEnabled ?? true,
             senderEmail: settings?.brevoSenderEmail,
             senderName: settings?.brevoSenderName,
+            siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+            supportPhone: settings?.supportPhone,
+            supportEmail: settings?.supportEmail,
+            supportAddress: settings?.supportAddress,
           },
           buildOrderConfirmationEmailPayload({
             toEmail: receiptEmail,
@@ -779,7 +796,11 @@ export default function Checkout() {
           </div>
 
           {formError && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+            <div
+              ref={errorBannerRef}
+              role="alert"
+              className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>

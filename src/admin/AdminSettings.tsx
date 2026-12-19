@@ -1,20 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Mail, Send } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Mail, Send } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useAuth } from '../hooks/useAuth';
 import { useStoreSettings } from '../hooks/useSettings';
 import {
-  getBrevoEnvConfig,
-  getBrevoKeyDiagnostics,
   getCloudflareCdnBase,
   getImgbbApiKey,
   getR2UploadWorkerUrl,
   normalizeBrevoSenderEmail,
 } from '../lib/env';
-import { buildTestEmailPayload, isDeliverableCustomerEmail, sendTransactionalEmail } from '../lib/email';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { buildTestEmailPayload, isDeliverableCustomerEmail } from '../lib/email';
+import {
+  fetchServerEmailStatus,
+  sendAdminEmailViaServer,
+  type ServerEmailStatus,
+} from '../lib/emailClient';
+import { db } from '../lib/firebase';
 import { DEFAULT_SETTINGS } from '../lib/seedData';
 import { BD_DISTRICTS } from '../lib/format';
 import type { StoreSettings } from '../types/store';
@@ -28,9 +31,11 @@ export default function AdminSettings() {
   const [overrideCharge, setOverrideCharge] = useState('110');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const [testEmailTo, setTestEmailTo] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
+  const [serverEmailStatus, setServerEmailStatus] = useState<ServerEmailStatus | null>(null);
 
   useEffect(() => {
     if (settings) setForm(settings);
@@ -41,6 +46,16 @@ export default function AdminSettings() {
       setTestEmailTo(user.email);
     }
   }, [user?.email, testEmailTo]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchServerEmailStatus().then((st) => {
+      if (active) setServerEmailStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleAddDistrictCharge = () => {
     const val = Math.max(0, Number(overrideCharge) || 0);
@@ -54,6 +69,7 @@ export default function AdminSettings() {
     e.preventDefault();
     setSaving(true);
     setSaved(false);
+    setSaveError('');
     try {
       const legacyStripped = { ...form } as StoreSettings & {
         cloudflareUploadEndpoint?: string;
@@ -79,7 +95,9 @@ export default function AdminSettings() {
       await queryClient.invalidateQueries({ queryKey: ['store-settings'] });
       setSaved(true);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'settings/store');
+      setSaveError(
+        err instanceof Error ? err.message : 'Unable to save store settings. Check your permissions and try again.',
+      );
     } finally {
       setSaving(false);
     }
@@ -88,8 +106,7 @@ export default function AdminSettings() {
   const envR2Url = getCloudflareCdnBase();
   const envR2WorkerUrl = getR2UploadWorkerUrl();
   const hasImgbbEnvKey = Boolean(getImgbbApiKey());
-  const brevoEnv = getBrevoEnvConfig();
-  const brevoKeyDiag = getBrevoKeyDiagnostics(brevoEnv.apiKey);
+  const brevoKeyFormat = serverEmailStatus?.keyFormat || 'missing';
 
   const handleSendTestEmail = async () => {
     const target = (testEmailTo || user?.email || '').trim();
@@ -101,18 +118,18 @@ export default function AdminSettings() {
       return;
     }
 
-    const effectiveSenderEmail = normalizeBrevoSenderEmail(form.brevoSenderEmail || brevoEnv.senderEmail || '');
-    if (!brevoEnv.apiKey) {
+    const effectiveSenderEmail = normalizeBrevoSenderEmail(form.brevoSenderEmail || '');
+    if (!serverEmailStatus?.configured) {
       setTestFeedback({
         kind: 'error',
-        message: 'VITE_BREVO_API_KEY is not configured in your environment variables.',
+        message: 'BREVO_API_KEY is not configured in your server environment variables.',
       });
       return;
     }
-    if (!effectiveSenderEmail) {
+    if (!effectiveSenderEmail && !serverEmailStatus?.senderConfigured) {
       setTestFeedback({
         kind: 'error',
-        message: 'Set VITE_BREVO_SENDER_EMAIL or fill in Sender Email Override before testing.',
+        message: 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override before testing.',
       });
       return;
     }
@@ -120,12 +137,15 @@ export default function AdminSettings() {
     setSendingTest(true);
     setTestFeedback(null);
     try {
-      const result = await sendTransactionalEmail(
+      const result = await sendAdminEmailViaServer(
         {
           enabled: true,
-          apiKey: brevoEnv.apiKey,
-          senderEmail: effectiveSenderEmail,
-          senderName: (form.brevoSenderName || brevoEnv.senderName || 'RODROW').trim(),
+          senderEmail: effectiveSenderEmail || undefined,
+          senderName: (form.brevoSenderName || serverEmailStatus?.senderName || 'RODROW').trim(),
+          siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+          supportPhone: form.supportPhone,
+          supportEmail: form.supportEmail,
+          supportAddress: form.supportAddress,
         },
         buildTestEmailPayload({
           toEmail: target,
@@ -173,8 +193,15 @@ export default function AdminSettings() {
 
       {saved && (
         <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>Settings updated and published to storefront.</span>
+        </div>
+      )}
+
+      {saveError && (
+        <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{saveError}</span>
         </div>
       )}
 
@@ -411,7 +438,7 @@ export default function AdminSettings() {
                   type="email"
                   value={form.brevoSenderEmail || ''}
                   onChange={(e) => setForm({ ...form, brevoSenderEmail: e.target.value })}
-                  placeholder={brevoEnv.senderEmail || 'orders@yourdomain.com'}
+                  placeholder={serverEmailStatus?.senderEmailMasked || 'orders@yourdomain.com'}
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white"
                 />
               </div>
@@ -421,7 +448,7 @@ export default function AdminSettings() {
                   type="text"
                   value={form.brevoSenderName || ''}
                   onChange={(e) => setForm({ ...form, brevoSenderName: e.target.value })}
-                  placeholder={brevoEnv.senderName || 'RODROW'}
+                  placeholder={serverEmailStatus?.senderName || 'RODROW'}
                   className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white"
                 />
               </div>
@@ -430,59 +457,63 @@ export default function AdminSettings() {
             <div className="pt-2 border-t border-slate-200 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] text-slate-500">
-                  API Key source: <code className="font-mono">VITE_BREVO_API_KEY</code> (
-                  {brevoKeyDiag.format === 'v3_api' && (
+                  Delivery mode: <strong className="text-[#081B33]">Server-side only</strong> ·{' '}
+                  <code className="font-mono">BREVO_API_KEY</code> (
+                  {!serverEmailStatus ? (
+                    <span className="text-slate-500">Checking...</span>
+                  ) : brevoKeyFormat === 'v3_api' ? (
                     <span className="text-emerald-700 font-semibold">Configured · v3 API key</span>
-                  )}
-                  {brevoKeyDiag.format === 'smtp_key' && (
+                  ) : brevoKeyFormat === 'smtp_key' ? (
                     <span className="text-rose-700 font-semibold">
                       Invalid: SMTP key (xsmtpsib-...) detected — needs xkeysib-...
                     </span>
-                  )}
-                  {brevoKeyDiag.format === 'masked' && (
+                  ) : brevoKeyFormat === 'masked' ? (
                     <span className="text-rose-700 font-semibold">Invalid: masked key detected</span>
-                  )}
-                  {brevoKeyDiag.format === 'unrecognized' && (
+                  ) : brevoKeyFormat === 'unrecognized' ? (
                     <span className="text-amber-700 font-semibold">
-                      Configured (check format — v3 keys start with xkeysib-)
+                      Configured (verify format — v3 keys start with xkeysib-)
                     </span>
-                  )}
-                  {brevoKeyDiag.format === 'missing' && (
+                  ) : (
                     <span className="text-slate-600">Not set — emails skipped silently</span>
                   )}
-                  ).
+                  )
                 </p>
                 <Link
                   to="/admin/emails"
                   className="text-[11px] font-semibold text-[#FF5500] hover:underline"
                 >
-                  Open Email Composer &amp; All Template Tester →
+                  Open Email Composer &amp; All 13 Template Tester →
                 </Link>
               </div>
 
-              {(brevoKeyDiag.format === 'smtp_key' ||
-                brevoKeyDiag.format === 'masked' ||
-                brevoKeyDiag.format === 'unrecognized' ||
-                (testFeedback?.kind === 'error' && /401|key not found|smtp key/i.test(testFeedback.message))) && (
+              {(brevoKeyFormat === 'smtp_key' ||
+                brevoKeyFormat === 'masked' ||
+                brevoKeyFormat === 'unrecognized' ||
+                (testFeedback?.kind === 'error' && /401|key not found|smtp key|ip address|authorised/i.test(testFeedback.message))) && (
                 <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-950 space-y-1 leading-relaxed">
-                  <p className="font-semibold">How to fix Brevo HTTP 401 (Key not found):</p>
+                  <p className="font-semibold">How to fix Brevo HTTP 401 (Key or IP rejected):</p>
                   <ol className="list-decimal pl-4 space-y-0.5">
                     <li>
-                      Open <strong>Brevo Dashboard → Profile menu → SMTP &amp; API → API Keys tab</strong> (not the{' '}
-                      <em>SMTP</em> tab or MCP tab).
+                      Generate a fresh API v3 key starting with <code className="font-mono font-semibold">xkeysib-</code> under{' '}
+                      <strong>Brevo → SMTP &amp; API → API Keys</strong> (never an <code className="font-mono">xsmtpsib-</code> SMTP key).
                     </li>
                     <li>
-                      Click <strong>Generate a new API key</strong> — it must start with{' '}
-                      <code className="font-mono font-semibold">xkeysib-</code> (keys starting with{' '}
-                      <code className="font-mono">xsmtpsib-</code> will return 401).
+                      Set <code className="font-mono">BREVO_API_KEY</code> and <code className="font-mono">BREVO_SENDER_EMAIL</code> in your server environment (never exposed to browsers).
                     </li>
                     <li>
-                      Copy the full key cleanly (without quotes) into <code className="font-mono">VITE_BREVO_API_KEY</code>{' '}
-                      and verify your sender email under <strong>Senders, Domains &amp; Dedicated IPs</strong>.
+                      Under <strong>Brevo → Security → Authorised IPs</strong>, disable strict IP restriction or allowlist your server&apos;s outbound IP.
                     </li>
                   </ol>
                 </div>
               )}
+
+              <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
+                <strong className="text-[#081B33]">Firebase Auth verification &amp; reset emails:</strong>{' '}
+                To send Firebase&apos;s signed verification, password-reset, and email-change links through Brevo, configure Custom SMTP in{' '}
+                <strong>Firebase Console → Authentication → Templates → SMTP Settings</strong> with host{' '}
+                <code className="font-mono text-[#081B33]">smtp-relay.brevo.com</code>, port{' '}
+                <code className="font-mono text-[#081B33]">587</code>, and your Brevo SMTP login &amp; key.
+              </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <div className="relative flex-1 min-w-[200px]">

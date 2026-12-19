@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   buildCustomManualEmailPayload,
   buildEmailChangeAlertPayload,
+  buildEmailChangeLinkPayload,
   buildOrderCancelledEmailPayload,
   buildOrderConfirmationEmailPayload,
   buildOrderDeliveredEmailPayload,
   buildOrderInTransitEmailPayload,
   buildOrderOnHoldEmailPayload,
+  buildPasswordResetLinkPayload,
   buildPasswordResetNoticePayload,
   buildTestEmailPayload,
+  buildVerifyEmailPayload,
   getEmailTemplateCatalog,
   isDeliverableCustomerEmail,
   renderBrevoEmailContent,
@@ -87,11 +90,12 @@ describe('HTML Escaping & Email Rendering', () => {
       }),
       'RODROW',
     );
-    assert.match(transit.subject, /Order Shipped: RDR-2026-101/);
+    assert.match(transit.subject, /Order RDR-2026-101 is Shipped/);
     assert.doesNotMatch(transit.htmlContent, /<script>/);
     assert.match(transit.htmlContent, /PT-9988&lt;script&gt;/);
     assert.match(transit.htmlContent, /#081B33/);
     assert.match(transit.htmlContent, /#FF5500/);
+    assert.match(transit.htmlContent, /file_00000000bf4882088cee1e8f7fdd0062_688f9ab9\.png/);
 
     const delivered = renderBrevoEmailContent(
       buildOrderDeliveredEmailPayload({
@@ -114,8 +118,9 @@ describe('HTML Escaping & Email Rendering', () => {
       }),
       'RODROW',
     );
-    assert.match(delivered.subject, /Order Delivered: RDR-2026-101/);
-    assert.match(delivered.htmlContent, /DELIVERED/);
+    assert.match(delivered.subject, /Delivered: Order RDR-2026-101/);
+    assert.match(delivered.htmlContent, /Delivered/);
+    assert.match(delivered.htmlContent, /It's arrived/);
 
     const testMail = renderBrevoEmailContent(
       buildTestEmailPayload({
@@ -125,8 +130,9 @@ describe('HTML Escaping & Email Rendering', () => {
       }),
       'RODROW',
     );
-    assert.match(testMail.subject, /Brevo Test Email/);
-    assert.match(testMail.htmlContent, /Brevo Transactional Email Connected/);
+    assert.match(testMail.subject, /Email delivery check/);
+    assert.match(testMail.htmlContent, /Your inbox is connected/);
+    assert.doesNotMatch(testMail.htmlContent, /Brevo v3 SMTP Delivery Check/i);
   });
 
   it('renders order_on_hold, order_cancelled, custom_manual safely and exposes complete template catalog', () => {
@@ -151,8 +157,8 @@ describe('HTML Escaping & Email Rendering', () => {
       }),
       'RODROW',
     );
-    assert.match(holdMail.subject, /Order On Hold: RDR-555/);
-    assert.match(holdMail.htmlContent, /ON HOLD/);
+    assert.match(holdMail.subject, /Quick check needed: Order RDR-555/);
+    assert.match(holdMail.htmlContent, /On Hold/);
     assert.doesNotMatch(holdMail.htmlContent, /<script>/);
 
     const cancelMail = renderBrevoEmailContent(
@@ -176,8 +182,8 @@ describe('HTML Escaping & Email Rendering', () => {
       }),
       'RODROW',
     );
-    assert.match(cancelMail.subject, /Order Cancelled: RDR-556/);
-    assert.match(cancelMail.htmlContent, /CANCELLED/);
+    assert.match(cancelMail.subject, /Order RDR-556 cancelled/);
+    assert.match(cancelMail.htmlContent, /Cancelled/);
     assert.match(cancelMail.htmlContent, /Out of stock in Dhaka warehouse/);
 
     const manualMail = renderBrevoEmailContent(
@@ -191,13 +197,60 @@ describe('HTML Escaping & Email Rendering', () => {
         ctaUrl: 'javascript:alert(1)',
       }),
       'RODROW',
+      {
+        siteUrl: 'https://rodrow.com',
+        supportEmail: 'storerodrow@gmail.com',
+        supportPhone: '+880 1700-112233',
+        supportAddress: 'Banani, Dhaka',
+      },
     );
     assert.match(manualMail.subject, /Special Offer \| RODROW/);
     assert.doesNotMatch(manualMail.htmlContent, /javascript:/);
+    assert.doesNotMatch(manualMail.htmlContent, /Direct Message from/i);
     assert.match(manualMail.htmlContent, /&lt;b&gt;escaped&lt;\/b&gt;/);
+    assert.match(manualMail.htmlContent, /https:\/\/rodrow\.com\/track/);
+    assert.match(manualMail.htmlContent, /storerodrow@gmail\.com/);
+    assert.match(manualMail.htmlContent, /file_00000000bf4882088cee1e8f7fdd0062_688f9ab9\.png/);
+
+    const verifyMail = renderBrevoEmailContent(
+      buildVerifyEmailPayload({
+        toEmail: 'tanvir@example.com',
+        toName: 'Tanvir',
+        actionUrl: 'https://rodrow.com/verify?code=abc123',
+      }),
+      'RODROW',
+    );
+    assert.match(verifyMail.subject, /Confirm your email address/);
+    assert.match(verifyMail.htmlContent, /Verify Email Address/);
+    assert.match(verifyMail.htmlContent, /https:\/\/rodrow\.com\/verify\?code=abc123/);
+
+    const resetLinkMail = renderBrevoEmailContent(
+      buildPasswordResetLinkPayload({
+        toEmail: 'tanvir@example.com',
+        toName: 'Tanvir',
+        actionUrl: 'javascript:alert(1)',
+      }),
+      'RODROW',
+    );
+    assert.match(resetLinkMail.subject, /Reset your password/);
+    assert.doesNotMatch(resetLinkMail.htmlContent, /javascript:/);
+
+    const changeLinkMail = renderBrevoEmailContent(
+      buildEmailChangeLinkPayload({
+        toEmail: 'new@example.com',
+        toName: 'Tanvir',
+        previousEmail: 'old@example.com',
+        newEmail: 'new@example.com',
+        actionUrl: 'https://rodrow.com/confirm-email?t=1',
+      }),
+      'RODROW',
+    );
+    assert.match(changeLinkMail.subject, /Confirm your new email address/);
+    assert.match(changeLinkMail.htmlContent, /old@example\.com/);
+    assert.match(changeLinkMail.htmlContent, /new@example\.com/);
 
     const catalog = getEmailTemplateCatalog();
-    assert.equal(catalog.length, 10);
+    assert.equal(catalog.length, 13);
     for (const tpl of catalog) {
       const rendered = renderBrevoEmailContent(
         tpl.createSamplePayload({ toEmail: 'preview@example.com' }),
@@ -272,7 +325,7 @@ describe('Direct Brevo Transactional Email Sending', () => {
 
     assert.equal(okResult.sent, true);
     assert.equal(capturedUrl, 'https://api.brevo.com/v3/smtp/email');
-    assert.match(capturedBody, /Password Reset Requested/);
+    assert.match(capturedBody, /Password reset requested/);
 
     const errResult = await sendTransactionalEmail(
       {

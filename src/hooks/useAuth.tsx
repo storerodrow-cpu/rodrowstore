@@ -17,8 +17,11 @@ import { auth, BOOTSTRAP_ADMIN_EMAIL, db, handleFirestoreError, OperationType } 
 import {
   buildEmailChangeAlertPayload,
   buildPasswordResetNoticePayload,
-  sendTransactionalEmail,
 } from '../lib/email';
+import {
+  sendSecurityNoticeViaServer,
+  sendWelcomeEmailViaServer,
+} from '../lib/emailClient';
 import type { AdminRole, StoreSettings, UserProfile } from '../types/store';
 
 interface AuthContextValue {
@@ -48,6 +51,10 @@ async function getBrevoStoreOptions() {
       enabled: data.brevoEnabled ?? true,
       senderEmail: data.brevoSenderEmail,
       senderName: data.brevoSenderName,
+      siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+      supportPhone: data.supportPhone,
+      supportEmail: data.supportEmail,
+      supportAddress: data.supportAddress,
     };
   } catch {
     return { enabled: true };
@@ -253,6 +260,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         verificationSent = false;
       }
+
+      // Send branded RODROW welcome email via server-side Brevo (non-blocking)
+      void (async () => {
+        const brevoOptions = await getBrevoStoreOptions();
+        await sendWelcomeEmailViaServer(brevoOptions, {
+          type: 'welcome_notice',
+          toEmail: email.trim(),
+          toName: name.trim() || 'RODROW Shopper',
+        });
+      })();
+
       return { verificationSent };
     } catch (err) {
       throw mapFirebaseAuthError(err, 'Registration failed.');
@@ -285,10 +303,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw mapFirebaseAuthError(err, 'Could not send password reset email.');
     }
 
-    // Optional branded Brevo notification (non-blocking)
+    // Branded Brevo security notice via server (non-blocking)
     void (async () => {
       const brevoOptions = await getBrevoStoreOptions();
-      await sendTransactionalEmail(
+      await sendSecurityNoticeViaServer(
         brevoOptions,
         buildPasswordResetNoticePayload({
           toEmail: targetEmail,
@@ -322,7 +340,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw mapFirebaseAuthError(err, 'Unable to start email update.');
     }
 
-    // Optional Brevo security alert to both previous and new email addresses (non-blocking)
+    // Branded Brevo security alert to both previous and new email addresses via server (non-blocking)
     const alertTargets = Array.from(
       new Set([previousEmail.trim(), cleanNewEmail.trim()].filter(Boolean)),
     );
@@ -331,7 +349,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const brevoOptions = await getBrevoStoreOptions();
         await Promise.allSettled(
           alertTargets.map((target) =>
-            sendTransactionalEmail(
+            sendSecurityNoticeViaServer(
               brevoOptions,
               buildEmailChangeAlertPayload({
                 toEmail: target,

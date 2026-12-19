@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useCartStore } from '../store/cartStore';
@@ -9,17 +10,26 @@ export function CartDrawer() {
   const { items, drawerOpen, closeDrawer, updateQuantity, removeItem } = useCartStore();
   const subtotal = calculateSubtotal(items);
 
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDrawer();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen, closeDrawer]);
+
   if (!drawerOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label="Shopping Bag">
       <div
-        className="fixed inset-0 bg-[#081B33]/40 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-[#081B33]/45 backdrop-blur-[1px]"
         onClick={closeDrawer}
         aria-hidden="true"
       />
 
-      <aside className="relative z-10 w-full max-w-md bg-white h-full flex flex-col border-l border-slate-200 shadow-xl">
+      <aside className="relative z-10 w-full max-w-md bg-white h-full flex flex-col border-l border-slate-200 shadow-2xl">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <ShoppingBag className="w-4 h-4 text-[#FF5500]" />

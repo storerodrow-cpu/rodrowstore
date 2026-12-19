@@ -15,7 +15,10 @@ export type TransactionalEmailType =
   | 'order_on_hold'
   | 'order_cancelled'
   | 'password_reset_notice'
+  | 'password_reset'
   | 'email_change_alert'
+  | 'email_change'
+  | 'verify_email'
   | 'welcome_notice'
   | 'custom_manual'
   | 'test_email';
@@ -152,6 +155,29 @@ export interface WelcomeNoticePayload {
   toName: string;
 }
 
+export interface VerifyEmailPayload {
+  type: 'verify_email';
+  toEmail: string;
+  toName: string;
+  actionUrl: string;
+}
+
+export interface PasswordResetLinkPayload {
+  type: 'password_reset';
+  toEmail: string;
+  toName: string;
+  actionUrl: string;
+}
+
+export interface EmailChangeLinkPayload {
+  type: 'email_change';
+  toEmail: string;
+  toName: string;
+  previousEmail: string;
+  newEmail: string;
+  actionUrl: string;
+}
+
 export interface TestEmailPayload {
   type: 'test_email';
   toEmail: string;
@@ -167,12 +193,25 @@ export type TransactionalEmailPayload =
   | OrderOnHoldEmailPayload
   | OrderCancelledEmailPayload
   | PasswordResetNoticeEmailPayload
+  | PasswordResetLinkPayload
   | EmailChangeAlertPayload
+  | EmailChangeLinkPayload
+  | VerifyEmailPayload
   | WelcomeNoticePayload
   | CustomManualEmailPayload
   | TestEmailPayload;
 
-export interface BrevoRuntimeOptions {
+export const RODROW_EMAIL_LOGO_PATH = '/assets/aistudio/file_00000000bf4882088cee1e8f7fdd0062_688f9ab9.png';
+
+export interface BrevoBrandingOptions {
+  siteUrl?: string;
+  logoUrl?: string;
+  supportPhone?: string;
+  supportEmail?: string;
+  supportAddress?: string;
+}
+
+export interface BrevoRuntimeOptions extends BrevoBrandingOptions {
   enabled?: boolean;
   apiKey?: string;
   senderEmail?: string;
@@ -220,76 +259,220 @@ function formatPaymentLabel(method: PaymentMethodId): string {
   return map[method] || String(method || 'cod').toUpperCase();
 }
 
+function sanitizeHttpUrl(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  return '';
+}
+
+function resolveDefaultSiteUrl(explicitSiteUrl?: string): string {
+  const cleanExplicit = sanitizeHttpUrl(explicitSiteUrl).replace(/\/+$/, '');
+  if (cleanExplicit) return cleanExplicit;
+  if (typeof window !== 'undefined' && window.location?.origin && /^https?:\/\//i.test(window.location.origin)) {
+    return window.location.origin.replace(/\/+$/, '');
+  }
+  return 'https://rodrow.com';
+}
+
+function resolveEmailLogoUrl(branding?: BrevoBrandingOptions): string {
+  const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
+  if (explicitLogo) return explicitLogo;
+  if (branding?.logoUrl?.startsWith('/')) return branding.logoUrl;
+  const siteBase = resolveDefaultSiteUrl(branding?.siteUrl);
+  return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
+}
+
 function renderItemRowsHtml(
   items: Array<{ name: string; variant?: string; quantity: number; lineTotal: number }>,
 ): string {
   return items
     .slice(0, 25)
-    .map((item) => {
+    .map((item, index, arr) => {
       const name = escapeHtml(item.name);
-      const variant = item.variant ? ` <span style="color:#64748b;">(${escapeHtml(item.variant)})</span>` : '';
+      const variant = item.variant
+        ? `<div style="color:#64748b;font-size:12px;margin-top:2px;">${escapeHtml(item.variant)}</div>`
+        : '';
       const qty = Math.max(1, Number(item.quantity) || 1);
       const lineTotal = formatBdtEmail(item.lineTotal);
+      const borderStyle = index === arr.length - 1 ? '' : 'border-bottom:1px solid #EEF2F6;';
       return `
         <tr>
-          <td style="padding:10px 10px;border-bottom:1px solid #e2e8f0;color:#081B33;font-size:13px;">${name}${variant}</td>
-          <td style="padding:10px 10px;border-bottom:1px solid #e2e8f0;color:#475569;font-size:13px;text-align:center;">${qty}</td>
-          <td style="padding:10px 10px;border-bottom:1px solid #e2e8f0;color:#081B33;font-size:13px;text-align:right;font-family:monospace;font-weight:600;">${lineTotal}</td>
+          <td style="padding:12px 0;${borderStyle}color:#081B33;font-size:13.5px;line-height:1.45;vertical-align:top;">
+            <strong style="font-weight:600;color:#081B33;">${name}</strong>${variant}
+          </td>
+          <td style="padding:12px 12px;${borderStyle}color:#64748b;font-size:13px;text-align:center;vertical-align:top;font-variant-numeric:tabular-nums;">&times;${qty}</td>
+          <td style="padding:12px 0;${borderStyle}color:#081B33;font-size:13.5px;text-align:right;vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">${lineTotal}</td>
         </tr>
       `;
     })
     .join('');
 }
 
+function renderOrderProgressHtml(step: 'placed' | 'transit' | 'delivered' | 'hold' | 'cancelled'): string {
+  const placedColor = '#081B33';
+  const transitColor = step === 'transit' || step === 'delivered' ? '#FF5500' : step === 'hold' ? '#D97706' : '#CBD5E1';
+  const endColor = step === 'delivered' ? '#059669' : step === 'cancelled' ? '#E11D48' : '#CBD5E1';
+  const endLabel = step === 'cancelled' ? 'Cancelled' : 'Delivered';
+  const midLabel = step === 'hold' ? 'On Hold' : 'On the Way';
+
+  return `
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin:18px 0 22px;">
+      <tr>
+        <td style="width:33.33%;padding-right:4px;">
+          <div style="height:4px;border-radius:99px;background:${placedColor};"></div>
+          <div style="font-size:11px;font-weight:600;color:#081B33;margin-top:6px;">Placed</div>
+        </td>
+        <td style="width:33.33%;padding:0 2px;">
+          <div style="height:4px;border-radius:99px;background:${transitColor};"></div>
+          <div style="font-size:11px;font-weight:${step === 'transit' || step === 'delivered' || step === 'hold' ? '600' : '500'};color:${step === 'hold' ? '#B45309' : step === 'transit' || step === 'delivered' ? '#081B33' : '#94A3B8'};margin-top:6px;">${midLabel}</div>
+        </td>
+        <td style="width:33.33%;padding-left:4px;">
+          <div style="height:4px;border-radius:99px;background:${endColor};"></div>
+          <div style="font-size:11px;font-weight:${step === 'delivered' || step === 'cancelled' ? '600' : '500'};color:${step === 'cancelled' ? '#BE123C' : step === 'delivered' ? '#047857' : '#94A3B8'};margin-top:6px;">${endLabel}</div>
+        </td>
+      </tr>
+    </table>
+  `;
+}
+
+function renderPrimaryButtonHtml(label: string, href: string, tone: 'orange' | 'navy' = 'orange'): string {
+  const safeHref = escapeHtml(href);
+  const bg = tone === 'navy' ? '#081B33' : '#FF5500';
+  return `
+    <div style="margin-top:22px;">
+      <a href="${safeHref}" style="display:inline-block;padding:12px 24px;border-radius:10px;background:${bg};color:#ffffff;font-size:13.5px;font-weight:600;letter-spacing:0.1px;text-decoration:none;">
+        ${escapeHtml(label)}
+      </a>
+    </div>
+  `;
+}
+
 function renderRodrowShell(params: {
   brand: string;
-  headerSubtitle: string;
-  badgeText: string;
-  badgeTone: 'orange' | 'emerald' | 'navy' | 'amber' | 'rose';
+  eyebrow?: string;
+  statusLabel?: string;
+  statusTone?: 'orange' | 'emerald' | 'navy' | 'amber' | 'rose';
   bodyHtml: string;
+  footerReason?: string;
+  branding?: BrevoBrandingOptions;
 }): string {
-  const badgeStyles =
-    params.badgeTone === 'emerald'
-      ? 'background:#ecfdf5;border:1px solid #a7f3d0;color:#047857;'
-      : params.badgeTone === 'navy'
-        ? 'background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;'
-        : params.badgeTone === 'amber'
-          ? 'background:#fffbeb;border:1px solid #fde68a;color:#b45309;'
-          : params.badgeTone === 'rose'
-            ? 'background:#fff1f2;border:1px solid #fecdd3;color:#be123c;'
-            : 'background:#fff7ed;border:1px solid #fed7aa;color:#c2410c;';
+  const siteBase = resolveDefaultSiteUrl(params.branding?.siteUrl);
+  const logoUrl = escapeHtml(resolveEmailLogoUrl(params.branding));
+  const supportPhone = escapeHtml(params.branding?.supportPhone || '+880 1700-000000');
+  const supportEmailRaw = (params.branding?.supportEmail || 'support@rodrow.com').trim();
+  const supportEmail = escapeHtml(supportEmailRaw);
+  const supportAddress = escapeHtml(params.branding?.supportAddress || 'Banani, Dhaka 1213, Bangladesh');
+  const year = new Date().getFullYear();
+
+  const toneColor =
+    params.statusTone === 'emerald'
+      ? '#059669'
+      : params.statusTone === 'navy'
+        ? '#1E3A8A'
+        : params.statusTone === 'amber'
+          ? '#B45309'
+          : params.statusTone === 'rose'
+            ? '#BE123C'
+            : '#E04800';
+
+  const statusHtml = params.statusLabel
+    ? `<span style="font-size:11px;font-weight:700;letter-spacing:0.9px;text-transform:uppercase;color:${toneColor};">${escapeHtml(params.statusLabel)}</span>`
+    : '';
+
+  const eyebrowHtml = params.eyebrow
+    ? `<div style="font-size:11.5px;font-weight:600;letter-spacing:0.4px;color:#64748B;margin-bottom:8px;">${escapeHtml(params.eyebrow)}</div>`
+    : '';
+
+  const footerNote = escapeHtml(
+    params.footerReason || 'Sent because you have an account or order with RODROW.',
+  );
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${params.brand}</title>
 </head>
-<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#081B33;">
-  <div style="background:#f8fafc;padding:24px 12px;">
-    <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden;">
-      <div style="background:#081B33;padding:22px 24px;border-bottom:4px solid #FF5500;">
-        <table style="width:100%;border-collapse:collapse;">
+<body style="margin:0;padding:0;background:#F3F5F8;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#081B33;-webkit-font-smoothing:antialiased;">
+  <table role="presentation" style="width:100%;border-collapse:collapse;background:#F3F5F8;">
+    <tr>
+      <td align="center" style="padding:28px 12px 36px;">
+        <table role="presentation" style="width:100%;max-width:600px;border-collapse:collapse;background:#FFFFFF;border:1px solid #E5E9F0;border-radius:16px;overflow:hidden;">
+          <!-- Razor-thin Brand Accent -->
           <tr>
-            <td>
-              <div style="font-size:21px;font-weight:800;letter-spacing:1.2px;color:#ffffff;">${params.brand}</div>
-              <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">${params.headerSubtitle}</div>
+            <td style="height:4px;background:linear-gradient(90deg,#FF5500 0%,#FF8A00 55%,#081B33 100%);font-size:0;line-height:0;">&nbsp;</td>
+          </tr>
+
+          <!-- Clean Logo Header -->
+          <tr>
+            <td style="padding:24px 28px 20px;border-bottom:1px solid #EEF2F6;background:#FFFFFF;">
+              <table role="presentation" style="width:100%;border-collapse:collapse;">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <a href="${escapeHtml(siteBase)}" style="text-decoration:none;display:inline-block;">
+                      <img src="${logoUrl}" alt="${params.brand}" width="138" style="display:block;height:30px;width:auto;max-width:160px;border:0;font-size:20px;font-weight:800;letter-spacing:0.8px;color:#081B33;" />
+                    </a>
+                  </td>
+                  <td style="text-align:right;vertical-align:middle;">
+                    ${statusHtml}
+                  </td>
+                </tr>
+              </table>
             </td>
-            <td style="text-align:right;vertical-align:middle;">
-              <span style="display:inline-block;padding:5px 10px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:0.4px;${badgeStyles}">${params.badgeText}</span>
+          </tr>
+
+          <!-- Main Content -->
+          <tr>
+            <td style="padding:28px 28px 30px;background:#FFFFFF;">
+              ${eyebrowHtml}
+              ${params.bodyHtml}
+            </td>
+          </tr>
+
+          <!-- Refined Footer -->
+          <tr>
+            <td style="padding:22px 28px;background:#081B33;color:#CBD5E1;">
+              <table role="presentation" style="width:100%;border-collapse:collapse;">
+                <tr>
+                  <td style="padding-bottom:14px;border-bottom:1px solid #1E3250;">
+                    <table role="presentation" style="width:100%;border-collapse:collapse;">
+                      <tr>
+                        <td style="font-size:13px;font-weight:700;letter-spacing:0.8px;color:#FFFFFF;vertical-align:middle;">
+                          ${params.brand}
+                        </td>
+                        <td style="text-align:right;vertical-align:middle;font-size:12px;">
+                          <a href="${escapeHtml(siteBase)}/shop" style="color:#E2E8F0;text-decoration:none;margin-left:14px;">Shop</a>
+                          <a href="${escapeHtml(siteBase)}/track" style="color:#E2E8F0;text-decoration:none;margin-left:14px;">Track Order</a>
+                          <a href="${escapeHtml(siteBase)}/account" style="color:#E2E8F0;text-decoration:none;margin-left:14px;">Account</a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-top:14px;font-size:11.5px;line-height:1.65;color:#94A3B8;">
+                    <div style="color:#CBD5E1;">${supportAddress}</div>
+                    <div>
+                      <a href="mailto:${supportEmail}" style="color:#CBD5E1;text-decoration:none;">${supportEmail}</a>
+                      <span style="color:#475569;padding:0 6px;">&middot;</span>
+                      <span>${supportPhone}</span>
+                    </div>
+                    <div style="margin-top:8px;color:#64748B;">
+                      ${footerNote}
+                    </div>
+                    <div style="margin-top:6px;color:#64748B;">
+                      &copy; ${year} ${params.brand}. All rights reserved.
+                    </div>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
         </table>
-      </div>
-      <div style="padding:24px;">
-        ${params.bodyHtml}
-      </div>
-      <div style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 24px;font-size:11px;color:#64748b;line-height:1.5;">
-        <div style="font-weight:700;color:#081B33;margin-bottom:2px;">${params.brand} Bangladesh</div>
-        <div>Nationwide delivery across 64 districts · Send Money (bKash, Nagad, Rocket, Upay) &amp; Cash on Delivery</div>
-      </div>
-    </div>
-  </div>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`;
 }
@@ -297,10 +480,12 @@ function renderRodrowShell(params: {
 export function renderBrevoEmailContent(
   payload: TransactionalEmailPayload,
   senderName: string,
+  branding?: BrevoBrandingOptions,
 ): { subject: string; htmlContent: string; textContent: string } {
-  const rawBrand = senderName || 'RODROW';
+  const rawBrand = (senderName || 'RODROW').trim() || 'RODROW';
   const brand = escapeHtml(rawBrand);
-  const toName = escapeHtml(payload.toName || 'Valued Customer');
+  const toName = escapeHtml(payload.toName || 'there');
+  const siteBase = resolveDefaultSiteUrl(branding?.siteUrl);
 
   if (payload.type === 'order_confirmation') {
     const orderNumber = escapeHtml(payload.orderNumber);
@@ -313,95 +498,105 @@ export function renderBrevoEmailContent(
 
     const codRow =
       payload.codFee > 0
-        ? `<tr><td colspan="2" style="padding:6px 10px;color:#475569;font-size:13px;">Cash on Delivery Fee</td><td style="padding:6px 10px;text-align:right;font-family:monospace;font-size:13px;">+${formatBdtEmail(payload.codFee)}</td></tr>`
+        ? `<tr><td colspan="2" style="padding:6px 0;color:#64748B;font-size:13px;">Cash on Delivery fee</td><td style="padding:6px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">+${formatBdtEmail(payload.codFee)}</td></tr>`
         : '';
 
     const discountRow =
       payload.discount > 0
-        ? `<tr><td colspan="2" style="padding:6px 10px;color:#047857;font-size:13px;">Voucher Discount</td><td style="padding:6px 10px;text-align:right;font-family:monospace;font-size:13px;color:#047857;">-${formatBdtEmail(payload.discount)}</td></tr>`
+        ? `<tr><td colspan="2" style="padding:6px 0;color:#059669;font-size:13px;">Promo savings</td><td style="padding:6px 0;text-align:right;font-size:13px;color:#059669;font-weight:600;font-variant-numeric:tabular-nums;">-${formatBdtEmail(payload.discount)}</td></tr>`
         : '';
 
-    const subject = `Order Confirmed: ${payload.orderNumber} | ${rawBrand}`;
+    const subject = `Order ${payload.orderNumber} is confirmed | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: `Order Confirmation · ${orderNumber}`,
-      badgeText: 'ORDER PLACED',
-      badgeTone: 'orange',
+      eyebrow: `Order ${payload.orderNumber}`,
+      statusLabel: 'Confirmed',
+      statusTone: 'orange',
+      branding,
+      footerReason: `You're receiving this receipt for order ${payload.orderNumber}.`,
       bodyHtml: `
-        <p style="margin:0 0 10px;font-size:14px;font-weight:600;">Hi ${toName},</p>
-        <p style="margin:0 0 18px;font-size:14px;color:#334155;line-height:1.6;">
-          Thank you for shopping with ${brand}. We have received your order <strong style="font-family:monospace;">${orderNumber}</strong> and will confirm dispatch shortly.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          We've got your order.
+        </h1>
+        <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, thanks for picking ${brand}. Our Dhaka desk is reviewing your items and preparing your parcel for dispatch.
         </p>
-        <table style="width:100%;border-collapse:collapse;margin-bottom:16px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
+        ${renderOrderProgressHtml('placed')}
+        <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <thead>
-            <tr style="background:#f1f5f9;">
-              <th style="padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">Item</th>
-              <th style="padding:9px 10px;text-align:center;font-size:11px;text-transform:uppercase;color:#475569;">Qty</th>
-              <th style="padding:9px 10px;text-align:right;font-size:11px;text-transform:uppercase;color:#475569;">Total</th>
+            <tr>
+              <th style="padding:10px 0;text-align:left;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Item</th>
+              <th style="padding:10px 12px;text-align:center;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Qty</th>
+              <th style="padding:10px 0;text-align:right;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Amount</th>
             </tr>
           </thead>
           <tbody>
             ${itemRowsHtml}
-            <tr><td colspan="2" style="padding:8px 10px 4px;color:#475569;font-size:13px;">Subtotal</td><td style="padding:8px 10px 4px;text-align:right;font-family:monospace;font-size:13px;">${formatBdtEmail(payload.subtotal)}</td></tr>
-            <tr><td colspan="2" style="padding:4px 10px;color:#475569;font-size:13px;">Delivery (${district})</td><td style="padding:4px 10px;text-align:right;font-family:monospace;font-size:13px;">${payload.deliveryCharge === 0 ? 'Free' : formatBdtEmail(payload.deliveryCharge)}</td></tr>
-            ${codRow}
-            ${discountRow}
-            <tr><td colspan="2" style="padding:12px 10px;border-top:2px solid #081B33;font-weight:700;font-size:15px;">Total Payable</td><td style="padding:12px 10px;border-top:2px solid #081B33;text-align:right;font-family:monospace;font-weight:800;font-size:15px;color:#FF5500;">${formatBdtEmail(payload.total)}</td></tr>
           </tbody>
         </table>
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;font-size:13px;color:#334155;line-height:1.6;">
-          <div><strong>Payment Method:</strong> ${paymentLabel}${trxId ? ` · <span style="font-family:monospace;">TrxID: ${trxId}</span>` : ''}</div>
-          <div><strong>Delivery Address:</strong> ${address}, ${district}</div>
-          <div><strong>Contact Phone:</strong> <span style="font-family:monospace;">${phone}</span></div>
+        <table role="presentation" style="width:100%;border-collapse:collapse;margin-top:12px;">
+          <tr><td colspan="2" style="padding:5px 0;color:#64748B;font-size:13px;">Subtotal</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.subtotal)}</td></tr>
+          <tr><td colspan="2" style="padding:5px 0;color:#64748B;font-size:13px;">Delivery (${district})</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${payload.deliveryCharge === 0 ? 'Free' : formatBdtEmail(payload.deliveryCharge)}</td></tr>
+          ${codRow}
+          ${discountRow}
+          <tr>
+            <td colspan="2" style="padding:14px 0 4px;border-top:1px solid #E2E8F0;font-weight:700;font-size:15px;color:#081B33;">Total</td>
+            <td style="padding:14px 0 4px;border-top:1px solid #E2E8F0;text-align:right;font-weight:800;font-size:17px;color:#FF5500;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</td>
+          </tr>
+        </table>
+        <div style="background:#F8FAFC;border-radius:12px;padding:16px 18px;margin-top:20px;font-size:13px;color:#334155;line-height:1.7;">
+          <div><strong style="color:#081B33;">Payment:</strong> ${paymentLabel}${trxId ? ` &middot; TrxID <strong style="color:#081B33;">${trxId}</strong>` : ''}</div>
+          <div><strong style="color:#081B33;">Deliver to:</strong> ${address}, ${district}</div>
+          <div><strong style="color:#081B33;">Phone:</strong> ${phone}</div>
         </div>
+        ${renderPrimaryButtonHtml('Track Your Order', `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`, 'navy')}
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) via ${formatPaymentLabel(payload.paymentMethod)} has been placed. Delivery to: ${payload.address}, ${payload.district}.`;
+    const textContent = `Hi ${payload.toName || 'there'}, we've got your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)} via ${formatPaymentLabel(payload.paymentMethod)}). Deliver to: ${payload.address}, ${payload.district}. Track: ${siteBase}/track?order=${payload.orderNumber}`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'order_in_transit') {
     const orderNumber = escapeHtml(payload.orderNumber);
-    const statusLabel = escapeHtml(payload.statusLabel || 'In Transit');
-    const courierProvider = payload.courierProvider ? escapeHtml(payload.courierProvider) : 'Partner Courier';
+    const statusLabel = escapeHtml(payload.statusLabel || 'On the Way');
+    const courierProvider = payload.courierProvider ? escapeHtml(payload.courierProvider) : 'Courier Partner';
     const trackingCode = payload.trackingCode ? escapeHtml(payload.trackingCode) : '';
     const district = escapeHtml(payload.district || '');
     const address = escapeHtml(payload.address || '');
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
     const itemRowsHtml = renderItemRowsHtml(payload.items);
 
-    const subject = `Order ${payload.statusLabel || 'In Transit'}: ${payload.orderNumber} | ${rawBrand}`;
+    const subject = `Order ${payload.orderNumber} is ${payload.statusLabel || 'on the way'} | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: `Shipping Update · ${orderNumber}`,
-      badgeText: statusLabel.toUpperCase(),
-      badgeTone: 'orange',
+      eyebrow: `Order ${payload.orderNumber}`,
+      statusLabel: payload.statusLabel || 'In Transit',
+      statusTone: 'orange',
+      branding,
+      footerReason: `Shipping update for order ${payload.orderNumber}.`,
       bodyHtml: `
-        <p style="margin:0 0 10px;font-size:14px;font-weight:600;">Hi ${toName},</p>
-        <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-          Great news! Your ${brand} order <strong style="font-family:monospace;">${orderNumber}</strong> is now <strong>${statusLabel}</strong> and on its way to ${district}.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Your parcel is on the move.
+        </h1>
+        <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> has left our desk and is headed toward ${district}. Keep your phone reachable so our rider can hand it off smoothly.
         </p>
-        <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;padding:14px;margin-bottom:16px;font-size:13px;color:#081B33;line-height:1.6;">
-          <div><strong>Courier Partner:</strong> ${courierProvider}</div>
-          ${trackingCode ? `<div><strong>Tracking / Consignment ID:</strong> <span style="font-family:monospace;font-weight:700;color:#FF5500;">${trackingCode}</span></div>` : ''}
-          <div><strong>Destination:</strong> ${address}, ${district}</div>
-          <div><strong>Order Total:</strong> <span style="font-family:monospace;font-weight:700;">${formatBdtEmail(payload.total)}</span> (${paymentLabel})</div>
+        ${renderOrderProgressHtml('transit')}
+        <div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#081B33;line-height:1.7;">
+          <div><strong style="color:#9A3412;">Courier:</strong> ${courierProvider}</div>
+          ${trackingCode ? `<div><strong style="color:#9A3412;">Consignment ID:</strong> <span style="font-weight:700;color:#FF5500;letter-spacing:0.3px;">${trackingCode}</span></div>` : ''}
+          <div><strong style="color:#9A3412;">Destination:</strong> ${address}, ${district}</div>
+          <div><strong style="color:#9A3412;">Order total:</strong> <span style="font-weight:700;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
         </div>
-        <table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-          <thead>
-            <tr style="background:#f1f5f9;">
-              <th style="padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">Item</th>
-              <th style="padding:9px 10px;text-align:center;font-size:11px;text-transform:uppercase;color:#475569;">Qty</th>
-              <th style="padding:9px 10px;text-align:right;font-size:11px;text-transform:uppercase;color:#475569;">Total</th>
-            </tr>
-          </thead>
+        <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
+        ${renderPrimaryButtonHtml('View Live Status', `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`, 'orange')}
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, your ${rawBrand} order ${payload.orderNumber} is ${payload.statusLabel || 'In Transit'} via ${payload.courierProvider || 'Courier'}${payload.trackingCode ? ` (Tracking: ${payload.trackingCode})` : ''}. Delivery to: ${payload.address}, ${payload.district}.`;
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} is ${payload.statusLabel || 'on the way'} via ${payload.courierProvider || 'Courier'}${payload.trackingCode ? ` (Tracking: ${payload.trackingCode})` : ''}. Destination: ${payload.address}, ${payload.district}.`;
     return { subject, htmlContent, textContent };
   }
 
@@ -411,200 +606,209 @@ export function renderBrevoEmailContent(
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
     const itemRowsHtml = renderItemRowsHtml(payload.items);
 
-    const subject = `Order Delivered: ${payload.orderNumber} | ${rawBrand}`;
+    const subject = `Delivered: Order ${payload.orderNumber} | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: `Delivery Completed · ${orderNumber}`,
-      badgeText: 'DELIVERED',
-      badgeTone: 'emerald',
+      eyebrow: `Order ${payload.orderNumber}`,
+      statusLabel: 'Delivered',
+      statusTone: 'emerald',
+      branding,
+      footerReason: `Delivery confirmation for order ${payload.orderNumber}.`,
       bodyHtml: `
-        <p style="margin:0 0 10px;font-size:14px;font-weight:600;">Hi ${toName},</p>
-        <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-          Your ${brand} order <strong style="font-family:monospace;">${orderNumber}</strong> has been marked as <strong>Delivered</strong> in ${district}. We hope you love your items!
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          It's arrived &mdash; enjoy it.
+        </h1>
+        <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> reached ${district}. We hope everything matches what you expected out of the box.
         </p>
-        <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:14px;margin-bottom:16px;font-size:13px;color:#065f46;line-height:1.6;">
-          <div><strong>Order Total:</strong> <span style="font-family:monospace;font-weight:700;">${formatBdtEmail(payload.total)}</span></div>
-          <div><strong>Payment Method:</strong> ${paymentLabel}</div>
-          <div><strong>Verified Buyer Review:</strong> You can now leave a rating &amp; photo review on your purchased products from your account.</div>
+        ${renderOrderProgressHtml('delivered')}
+        <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#065F46;line-height:1.65;">
+          <div><strong>Total:</strong> <span style="font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
+          <div style="margin-top:4px;">Want to help the next shopper decide? You can now post a verified photo review from your account.</div>
         </div>
-        <table style="width:100%;border-collapse:collapse;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-          <thead>
-            <tr style="background:#f1f5f9;">
-              <th style="padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">Item</th>
-              <th style="padding:9px 10px;text-align:center;font-size:11px;text-transform:uppercase;color:#475569;">Qty</th>
-              <th style="padding:9px 10px;text-align:right;font-size:11px;text-transform:uppercase;color:#475569;">Total</th>
-            </tr>
-          </thead>
+        <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
+        ${renderPrimaryButtonHtml('Review Your Order', `${siteBase}/account`, 'navy')}
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has been delivered to ${payload.district}. Thank you for shopping with ${rawBrand}!`;
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has arrived in ${payload.district}. Leave a verified review from ${siteBase}/account.`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'order_on_hold') {
     const orderNumber = escapeHtml(payload.orderNumber);
     const holdReason = escapeHtml(
-      payload.holdReason || 'We are temporarily holding your order to verify payment or delivery details.',
+      payload.holdReason || 'We paused dispatch briefly to double-check your payment or delivery details.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
     const itemRowsHtml = renderItemRowsHtml(payload.items);
-    const supportPhone = escapeHtml(payload.supportPhone || '+880 1700-000000');
-    const supportEmail = escapeHtml(payload.supportEmail || 'support@rodrow.com');
+    const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
+    const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
 
-    const subject = `Order On Hold: ${payload.orderNumber} | ${rawBrand}`;
+    const subject = `Quick check needed: Order ${payload.orderNumber} | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: `Action or Verification Needed · ${orderNumber}`,
-      badgeText: 'ON HOLD',
-      badgeTone: 'amber',
+      eyebrow: `Order ${payload.orderNumber}`,
+      statusLabel: 'On Hold',
+      statusTone: 'amber',
+      branding: {
+        ...branding,
+        ...(payload.supportPhone ? { supportPhone: payload.supportPhone } : {}),
+        ...(payload.supportEmail ? { supportEmail: payload.supportEmail } : {}),
+      },
+      footerReason: `Action needed on order ${payload.orderNumber}.`,
       bodyHtml: `
-        <p style="margin:0 0 10px;font-size:14px;font-weight:600;">Hi ${toName},</p>
-        <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-          Your ${brand} order <strong style="font-family:monospace;">${orderNumber}</strong> is currently placed <strong>On Hold</strong> before dispatch.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          A quick pause on your order.
+        </h1>
+        <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, we're holding order <strong style="color:#081B33;">${orderNumber}</strong> for a moment so we can get everything right before handing it to the courier.
         </p>
-        <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px;margin-bottom:16px;font-size:13px;color:#78350f;line-height:1.6;">
-          <div><strong>Hold Note / Reason:</strong> ${holdReason}</div>
-          <div><strong>Order Total:</strong> <span style="font-family:monospace;font-weight:700;">${formatBdtEmail(payload.total)}</span> (${paymentLabel})</div>
+        ${renderOrderProgressHtml('hold')}
+        <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#78350F;line-height:1.65;">
+          <div><strong>Note from our team:</strong> ${holdReason}</div>
+          <div style="margin-top:4px;"><strong>Order value:</strong> <span style="font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
         </div>
-        <table style="width:100%;border-collapse:collapse;margin-bottom:16px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-          <thead>
-            <tr style="background:#f1f5f9;">
-              <th style="padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">Item</th>
-              <th style="padding:9px 10px;text-align:center;font-size:11px;text-transform:uppercase;color:#475569;">Qty</th>
-              <th style="padding:9px 10px;text-align:right;font-size:11px;text-transform:uppercase;color:#475569;">Total</th>
-            </tr>
-          </thead>
+        <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
-        <p style="margin:0;font-size:12.5px;color:#475569;line-height:1.6;">
-          Need to confirm a TrxID or update your delivery address? Reply to this email or contact us at <strong style="font-family:monospace;">${supportPhone}</strong> / <strong style="font-family:monospace;">${supportEmail}</strong>.
+        <p style="margin:18px 0 0;font-size:13px;color:#475569;line-height:1.65;">
+          Just reply to this email or reach us at <strong style="color:#081B33;">${supportPhone}</strong> / <strong style="color:#081B33;">${supportEmail}</strong> and we'll get your parcel moving right away.
         </p>
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) is currently ON HOLD. Reason: ${payload.holdReason}. Contact ${payload.supportPhone || '+880 1700-000000'} or ${payload.supportEmail || 'support@rodrow.com'} if assistance is needed.`;
+    const textContent = `Hi ${payload.toName || 'there'}, order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) is temporarily on hold. Note: ${payload.holdReason}. Reply or reach ${payload.supportPhone || '+880 1700-000000'} / ${payload.supportEmail || 'support@rodrow.com'} to resume dispatch.`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'order_cancelled') {
     const orderNumber = escapeHtml(payload.orderNumber);
     const cancelReason = escapeHtml(
-      payload.cancelReason || 'Your order was cancelled as requested or due to verification / stock availability.',
+      payload.cancelReason || 'Cancelled per request or due to verification and stock checks.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
     const itemRowsHtml = renderItemRowsHtml(payload.items);
-    const supportPhone = escapeHtml(payload.supportPhone || '+880 1700-000000');
-    const supportEmail = escapeHtml(payload.supportEmail || 'support@rodrow.com');
+    const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
+    const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
     const refundNote =
       payload.paymentMethod !== 'cod'
-        ? 'If you already sent payment via Send Money, our billing team will verify and process any eligible refund within 24–48 hours.'
-        : 'Since this order used Cash on Delivery, no payment was charged.';
+        ? 'If you sent money via bKash, Nagad, Rocket, or Upay, our team will verify and return any eligible amount within 24–48 hours.'
+        : 'Since you chose Cash on Delivery, nothing was charged.';
 
-    const subject = `Order Cancelled: ${payload.orderNumber} | ${rawBrand}`;
+    const subject = `Order ${payload.orderNumber} cancelled | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: `Order Cancellation Notice · ${orderNumber}`,
-      badgeText: 'CANCELLED',
-      badgeTone: 'rose',
+      eyebrow: `Order ${payload.orderNumber}`,
+      statusLabel: 'Cancelled',
+      statusTone: 'rose',
+      branding: {
+        ...branding,
+        ...(payload.supportPhone ? { supportPhone: payload.supportPhone } : {}),
+        ...(payload.supportEmail ? { supportEmail: payload.supportEmail } : {}),
+      },
+      footerReason: `Cancellation notice for order ${payload.orderNumber}.`,
       bodyHtml: `
-        <p style="margin:0 0 10px;font-size:14px;font-weight:600;">Hi ${toName},</p>
-        <p style="margin:0 0 16px;font-size:14px;color:#334155;line-height:1.6;">
-          Your ${brand} order <strong style="font-family:monospace;">${orderNumber}</strong> has been <strong>Cancelled</strong>.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Your order has been cancelled.
+        </h1>
+        <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> is now closed and will not be dispatched.
         </p>
-        <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:10px;padding:14px;margin-bottom:16px;font-size:13px;color:#881337;line-height:1.6;">
+        ${renderOrderProgressHtml('cancelled')}
+        <div style="background:#FFF1F2;border:1px solid #FECDD3;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#881337;line-height:1.65;">
           <div><strong>Reason:</strong> ${cancelReason}</div>
-          <div><strong>Order Value:</strong> <span style="font-family:monospace;font-weight:700;">${formatBdtEmail(payload.total)}</span> (${paymentLabel})</div>
-          <div style="margin-top:4px;font-size:12px;color:#9f1239;">${refundNote}</div>
+          <div style="margin-top:4px;"><strong>Order value:</strong> <span style="font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
+          <div style="margin-top:6px;font-size:12.5px;color:#9F1239;">${refundNote}</div>
         </div>
-        <table style="width:100%;border-collapse:collapse;margin-bottom:16px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">
-          <thead>
-            <tr style="background:#f1f5f9;">
-              <th style="padding:9px 10px;text-align:left;font-size:11px;text-transform:uppercase;color:#475569;">Item</th>
-              <th style="padding:9px 10px;text-align:center;font-size:11px;text-transform:uppercase;color:#475569;">Qty</th>
-              <th style="padding:9px 10px;text-align:right;font-size:11px;text-transform:uppercase;color:#475569;">Total</th>
-            </tr>
-          </thead>
+        <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
-        <p style="margin:0;font-size:12.5px;color:#475569;line-height:1.6;">
-          Questions about this cancellation? Reach us anytime at <strong style="font-family:monospace;">${supportPhone}</strong> or <strong style="font-family:monospace;">${supportEmail}</strong>.
+        <p style="margin:18px 0 0;font-size:13px;color:#475569;line-height:1.65;">
+          Need to reorder or ask a question? Contact <strong style="color:#081B33;">${supportPhone}</strong> or <strong style="color:#081B33;">${supportEmail}</strong>.
         </p>
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has been cancelled. Reason: ${payload.cancelReason}. ${refundNote}`;
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has been cancelled. Reason: ${payload.cancelReason}. ${refundNote}`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'custom_manual') {
-    const cleanSubject = (payload.subject || '').trim() || `Update from ${rawBrand}`;
+    const cleanSubject = (payload.subject || '').trim() || `Note regarding your order`;
     const headline = escapeHtml((payload.headline || '').trim() || cleanSubject);
-    const badgeText = escapeHtml((payload.badgeText || 'STORE UPDATE').trim().toUpperCase().slice(0, 24));
-    const orderNumber = payload.orderNumber?.trim() ? escapeHtml(payload.orderNumber.trim()) : '';
+    const badgeText = (payload.badgeText || '').trim().toUpperCase().slice(0, 24);
+    const orderNumber = payload.orderNumber?.trim() ? payload.orderNumber.trim() : '';
     const paragraphsHtml = String(payload.message || '')
       .split(/\n{2,}/)
       .map((block) => block.trim())
       .filter(Boolean)
       .map((block) => {
         const lines = block.split('\n').map((line) => escapeHtml(line)).join('<br />');
-        return `<p style="margin:0 0 12px;font-size:14px;color:#334155;line-height:1.65;">${lines}</p>`;
+        return `<p style="margin:0 0 14px;font-size:14.5px;color:#334155;line-height:1.7;">${lines}</p>`;
       })
       .join('');
 
     const rawCtaUrl = (payload.ctaUrl || '').trim();
-    const safeCtaUrl = /^https?:\/\/[^\s"'<>]+$/i.test(rawCtaUrl) ? escapeHtml(rawCtaUrl) : '';
-    const safeCtaLabel = escapeHtml((payload.ctaLabel || 'Visit Store').trim());
+    const safeCtaUrl = sanitizeHttpUrl(rawCtaUrl);
+    const safeCtaLabel = (payload.ctaLabel || 'Open Store').trim();
 
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: orderNumber ? `Direct Message · Order ${orderNumber}` : `Direct Message from ${brand}`,
-      badgeText,
-      badgeTone: 'orange',
+      eyebrow: orderNumber ? `Order ${orderNumber}` : undefined,
+      statusLabel: badgeText || undefined,
+      statusTone: 'orange',
+      branding,
+      footerReason: orderNumber ? `Follow-up note regarding order ${orderNumber}.` : `A personal note from our team in Dhaka.`,
       bodyHtml: `
-        <h2 style="margin:0 0 12px;font-size:18px;color:#081B33;">${headline}</h2>
-        <p style="margin:0 0 12px;font-size:14px;font-weight:600;color:#081B33;">Hi ${toName},</p>
-        ${paragraphsHtml || '<p style="margin:0 0 12px;font-size:14px;color:#334155;line-height:1.65;">Thank you for shopping with us.</p>'}
+        <h1 style="margin:0 0 14px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          ${headline}
+        </h1>
+        <p style="margin:0 0 14px;font-size:14.5px;font-weight:600;color:#081B33;">Hi ${toName},</p>
+        ${paragraphsHtml || '<p style="margin:0 0 14px;font-size:14.5px;color:#334155;line-height:1.7;">We wanted to check in regarding your order.</p>'}
         ${
           orderNumber
-            ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin:14px 0;font-size:12.5px;color:#334155;"><strong>Reference Order:</strong> <span style="font-family:monospace;font-weight:700;color:#081B33;">${orderNumber}</span></div>`
+            ? `<div style="background:#F8FAFC;border-radius:10px;padding:12px 16px;margin:16px 0 4px;font-size:13px;color:#475569;">Reference order: <strong style="color:#081B33;font-variant-numeric:tabular-nums;">${escapeHtml(orderNumber)}</strong></div>`
             : ''
         }
-        ${
-          safeCtaUrl
-            ? `<div style="margin-top:18px;"><a href="${safeCtaUrl}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#FF5500;color:#ffffff;font-size:13px;font-weight:700;text-decoration:none;">${safeCtaLabel}</a></div>`
-            : ''
-        }
+        ${safeCtaUrl ? renderPrimaryButtonHtml(safeCtaLabel, safeCtaUrl, 'orange') : ''}
+        <p style="margin:24px 0 0;font-size:13.5px;color:#64748B;">
+          Warm regards,<br /><strong style="color:#081B33;">The ${brand} Team</strong>
+        </p>
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, ${cleanSubject}\n\n${payload.message}${payload.orderNumber ? `\nReference Order: ${payload.orderNumber}` : ''}${safeCtaUrl ? `\n${payload.ctaLabel || 'Link'}: ${rawCtaUrl}` : ''}`;
+    const textContent = `Hi ${payload.toName || 'there'},\n\n${payload.message}${orderNumber ? `\nReference order: ${orderNumber}` : ''}${safeCtaUrl ? `\n${safeCtaLabel}: ${rawCtaUrl}` : ''}\n\n— The ${rawBrand} Team`;
     return { subject: `${cleanSubject} | ${rawBrand}`, htmlContent, textContent };
   }
 
   if (payload.type === 'password_reset_notice') {
     const requestedAt = escapeHtml(payload.requestedAt || new Date().toISOString());
-    const subject = `Password Reset Requested | ${rawBrand}`;
+    const subject = `Password reset requested | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: 'Account Security Notice',
-      badgeText: 'SECURITY',
-      badgeTone: 'navy',
+      eyebrow: 'Account Security',
+      statusLabel: 'Security',
+      statusTone: 'navy',
+      branding,
+      footerReason: `Security alert for your ${rawBrand} sign-in.`,
       bodyHtml: `
-        <h2 style="margin:0 0 12px;font-size:18px;color:#081B33;">Password Reset Requested</h2>
-        <p style="font-size:14px;color:#334155;line-height:1.6;">
-          Hi ${toName}, a password reset link was requested for your ${brand} account at <strong style="font-family:monospace;">${requestedAt}</strong>.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Password reset requested.
+        </h1>
+        <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, someone asked to reset the password on your ${brand} account at <strong style="color:#081B33;">${requestedAt}</strong>.
         </p>
-        <p style="font-size:13px;color:#475569;line-height:1.6;">
-          Please use the official verification link sent by Firebase Authentication in your inbox to choose a new password. If you did not request this, you can safely ignore this notice.
-        </p>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px 18px;font-size:13.5px;color:#334155;line-height:1.65;">
+          Open the verification link from our separate authentication email to set a new password. If this wasn't you, ignore this message &mdash; your password stays untouched.
+        </div>
       `,
     });
-    const textContent = `Hi ${payload.toName || 'Customer'}, a password reset was requested for your ${rawBrand} account at ${payload.requestedAt}.`;
+    const textContent = `Hi ${payload.toName || 'there'}, a password reset was requested for your ${rawBrand} account at ${payload.requestedAt}.`;
     return { subject, htmlContent, textContent };
   }
 
@@ -612,68 +816,183 @@ export function renderBrevoEmailContent(
     const previousEmail = escapeHtml(payload.previousEmail || '');
     const newEmail = escapeHtml(payload.newEmail || '');
     const requestedAt = escapeHtml(payload.requestedAt || new Date().toISOString());
-    const subject = `Security Alert: Email Change Initiated | ${rawBrand}`;
+    const subject = `Confirm your email update | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: 'Account Security Alert',
-      badgeText: 'EMAIL CHANGE',
-      badgeTone: 'navy',
+      eyebrow: 'Account Security',
+      statusLabel: 'Email Update',
+      statusTone: 'navy',
+      branding,
+      footerReason: `Sent because an email update was initiated on your account.`,
       bodyHtml: `
-        <h2 style="margin:0 0 12px;font-size:18px;color:#081B33;">Account Email Update Initiated</h2>
-        <p style="font-size:14px;color:#334155;line-height:1.6;">
-          Hi ${toName}, a request was made at <strong style="font-family:monospace;">${requestedAt}</strong> to change your ${brand} account email:
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Confirm your email update.
+        </h1>
+        <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, an email change was requested for your ${brand} account on <strong style="color:#081B33;">${requestedAt}</strong>.
         </p>
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin:14px 0;font-size:13px;color:#081B33;line-height:1.6;">
-          <div><strong>Previous Email:</strong> <span style="font-family:monospace;">${previousEmail}</span></div>
-          <div><strong>New Email:</strong> <span style="font-family:monospace;">${newEmail}</span></div>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px 18px;margin-bottom:16px;font-size:13.5px;color:#081B33;line-height:1.75;">
+          <div><span style="color:#64748B;">Current:</span> <strong>${previousEmail}</strong></div>
+          <div><span style="color:#64748B;">Requested:</span> <strong style="color:#FF5500;">${newEmail}</strong></div>
         </div>
-        <p style="font-size:13px;color:#475569;line-height:1.6;">
-          Please follow the official Firebase verification link sent to your new email address to finalize this update. If you did not authorize this change, reset your password immediately.
+        <p style="margin:0;font-size:13px;color:#475569;line-height:1.65;">
+          Tap the verification link sent to your new inbox to finish switching. Didn't make this request? Reset your password right away.
         </p>
       `,
     });
-    const textContent = `Security alert for ${rawBrand}: an email change from ${payload.previousEmail} to ${payload.newEmail} was initiated at ${payload.requestedAt}.`;
+    const textContent = `Hi ${payload.toName || 'there'}, an email change from ${payload.previousEmail} to ${payload.newEmail} was requested at ${payload.requestedAt}.`;
+    return { subject, htmlContent, textContent };
+  }
+
+  if (payload.type === 'verify_email') {
+    const safeActionUrl = sanitizeHttpUrl(payload.actionUrl) || `${siteBase}/account`;
+    const subject = `Confirm your email address | ${rawBrand}`;
+    const htmlContent = renderRodrowShell({
+      brand,
+      eyebrow: 'Account Setup',
+      statusLabel: 'Verify Email',
+      statusTone: 'orange',
+      branding,
+      footerReason: `Sent because an account was created at ${rawBrand} with this email address.`,
+      bodyHtml: `
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          One quick click to get started.
+        </h1>
+        <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, thanks for joining ${brand}. Confirm your email address below so you can place orders, track deliveries live, and save addresses.
+        </p>
+        ${renderPrimaryButtonHtml('Verify Email Address', safeActionUrl, 'orange')}
+        <p style="margin:18px 0 0;font-size:12.5px;color:#64748B;line-height:1.6;">
+          If the button doesn&apos;t open, copy and paste this link into your browser:<br />
+          <a href="${escapeHtml(safeActionUrl)}" style="color:#FF5500;word-break:break-all;text-decoration:none;">${escapeHtml(safeActionUrl)}</a>
+        </p>
+        <p style="margin:14px 0 0;font-size:12px;color:#94A3B8;line-height:1.6;">
+          Didn&apos;t sign up for ${brand}? You can safely ignore this email.
+        </p>
+      `,
+    });
+    const textContent = `Hi ${payload.toName || 'there'}, confirm your ${rawBrand} email address by visiting: ${safeActionUrl}`;
+    return { subject, htmlContent, textContent };
+  }
+
+  if (payload.type === 'password_reset') {
+    const safeActionUrl = sanitizeHttpUrl(payload.actionUrl) || `${siteBase}/login`;
+    const subject = `Reset your password | ${rawBrand}`;
+    const htmlContent = renderRodrowShell({
+      brand,
+      eyebrow: 'Security Request',
+      statusLabel: 'Reset Password',
+      statusTone: 'navy',
+      branding,
+      footerReason: `Sent because a password reset was requested for your ${rawBrand} account.`,
+      bodyHtml: `
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Choose a new password.
+        </h1>
+        <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, we received a request to reset your ${brand} password. Click the button below to set a new password securely.
+        </p>
+        ${renderPrimaryButtonHtml('Reset Password', safeActionUrl, 'navy')}
+        <p style="margin:18px 0 0;font-size:12.5px;color:#64748B;line-height:1.6;">
+          If the button doesn&apos;t work, paste this link into your browser:<br />
+          <a href="${escapeHtml(safeActionUrl)}" style="color:#FF5500;word-break:break-all;text-decoration:none;">${escapeHtml(safeActionUrl)}</a>
+        </p>
+        <p style="margin:14px 0 0;font-size:12px;color:#94A3B8;line-height:1.6;">
+          If you didn&apos;t request a password reset, ignore this message — your current password stays unchanged.
+        </p>
+      `,
+    });
+    const textContent = `Hi ${payload.toName || 'there'}, reset your ${rawBrand} password here: ${safeActionUrl}`;
+    return { subject, htmlContent, textContent };
+  }
+
+  if (payload.type === 'email_change') {
+    const previousEmail = escapeHtml(payload.previousEmail);
+    const newEmail = escapeHtml(payload.newEmail);
+    const safeActionUrl = sanitizeHttpUrl(payload.actionUrl) || `${siteBase}/account`;
+    const subject = `Confirm your new email address | ${rawBrand}`;
+    const htmlContent = renderRodrowShell({
+      brand,
+      eyebrow: 'Account Security',
+      statusLabel: 'Confirm Change',
+      statusTone: 'amber',
+      branding,
+      footerReason: `Sent to confirm an email address update on your ${rawBrand} account.`,
+      bodyHtml: `
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Approve your email update.
+        </h1>
+        <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, confirm the switch below to start signing in to ${brand} with your new email address.
+        </p>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px 18px;margin-bottom:16px;font-size:13.5px;color:#081B33;line-height:1.75;">
+          <div><span style="color:#64748B;">Previous:</span> <strong>${previousEmail}</strong></div>
+          <div><span style="color:#64748B;">New email:</span> <strong style="color:#FF5500;">${newEmail}</strong></div>
+        </div>
+        ${renderPrimaryButtonHtml('Confirm New Email', safeActionUrl, 'orange')}
+        <p style="margin:18px 0 0;font-size:12px;color:#94A3B8;line-height:1.6;">
+          Didn&apos;t request this update? Do not click the link and secure your account right away.
+        </p>
+      `,
+    });
+    const textContent = `Hi ${payload.toName || 'there'}, confirm changing your ${rawBrand} email from ${payload.previousEmail} to ${payload.newEmail}: ${safeActionUrl}`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'test_email') {
     const sentAt = escapeHtml(payload.sentAt || new Date().toISOString());
-    const triggeredBy = escapeHtml(payload.triggeredBy || 'Admin Panel');
+    const triggeredBy = escapeHtml(payload.triggeredBy || 'Admin Console');
     const recipient = escapeHtml(payload.toEmail);
-    const subject = `Brevo Test Email | ${rawBrand}`;
+    const subject = `Email delivery check | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
-      headerSubtitle: 'Brevo v3 SMTP Delivery Check',
-      badgeText: 'TEST PASSED',
-      badgeTone: 'emerald',
+      eyebrow: 'Store Diagnostics',
+      statusLabel: 'Delivered',
+      statusTone: 'emerald',
+      branding,
+      footerReason: `Triggered manually from your store admin console.`,
       bodyHtml: `
-        <h2 style="margin:0 0 12px;font-size:18px;color:#081B33;">Brevo Transactional Email Connected</h2>
-        <p style="font-size:14px;color:#334155;line-height:1.6;">
-          Hi ${toName}, this test message confirms that your ${brand} storefront is successfully sending transactional emails through the Brevo v3 API.
+        <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+          Your inbox is connected.
+        </h1>
+        <p style="margin:0 0 18px;font-size:14.5px;color:#475569;line-height:1.65;">
+          Hi ${toName}, outgoing mail for ${brand} is working smoothly. Order receipts, shipping updates, and customer follow-ups will arrive looking just like this.
         </p>
-        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-top:14px;font-size:13px;color:#334155;line-height:1.6;">
-          <div><strong>Recipient:</strong> <span style="font-family:monospace;">${recipient}</span></div>
-          <div><strong>Triggered By:</strong> <span style="font-family:monospace;">${triggeredBy}</span></div>
-          <div><strong>Timestamp:</strong> <span style="font-family:monospace;">${sentAt}</span></div>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px 18px;font-size:13px;color:#334155;line-height:1.8;">
+          <div><strong style="color:#081B33;">Recipient:</strong> ${recipient}</div>
+          <div><strong style="color:#081B33;">Triggered by:</strong> ${triggeredBy}</div>
+          <div><strong style="color:#081B33;">Timestamp:</strong> ${sentAt}</div>
         </div>
       `,
     });
-    const textContent = `Success! ${rawBrand} Brevo test email delivered to ${payload.toEmail} at ${payload.sentAt}.`;
+    const textContent = `${rawBrand} email delivery check succeeded for ${payload.toEmail} at ${payload.sentAt}.`;
     return { subject, htmlContent, textContent };
   }
 
-  const subject = `Welcome to ${rawBrand}`;
+  const subject = `Glad you're here | ${rawBrand}`;
   const htmlContent = renderRodrowShell({
     brand,
-    headerSubtitle: 'Welcome to the Storefront',
-    badgeText: 'WELCOME',
-    badgeTone: 'orange',
+    eyebrow: 'New Account',
+    statusLabel: 'Welcome',
+    statusTone: 'orange',
+    branding,
+    footerReason: `Sent because you just created an account with ${rawBrand}.`,
     bodyHtml: `
-      <h2 style="margin:0 0 12px;font-size:18px;color:#081B33;">Welcome to ${brand}</h2>
-      <p style="font-size:14px;color:#334155;line-height:1.6;">Hi ${toName}, thank you for creating your ${brand} account!</p>
+      <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
+        Glad you're here, ${toName}.
+      </h1>
+      <p style="margin:0 0 16px;font-size:14.5px;color:#475569;line-height:1.65;">
+        Your ${brand} account is ready. Built for everyday carry, clean tech, and breathable essentials &mdash; delivered across all 64 districts with bKash, Nagad, Rocket, Upay, or Cash on Delivery.
+      </p>
+      <div style="background:#F8FAFC;border-radius:12px;padding:16px 18px;font-size:13px;color:#334155;line-height:1.75;">
+        <div><strong style="color:#081B33;">Fast Dispatch:</strong> Inside Dhaka within 24–48 hours</div>
+        <div><strong style="color:#081B33;">Easy Tracking:</strong> Live status anytime with your order ID</div>
+        <div><strong style="color:#081B33;">7-Day Exchange:</strong> Hassle-free sizing &amp; defect replacement</div>
+      </div>
+      ${renderPrimaryButtonHtml('Explore the Shop', `${siteBase}/shop`, 'orange')}
     `,
   });
-  const textContent = `Hi ${payload.toName || 'Customer'}, welcome to ${rawBrand}!`;
+  const textContent = `Glad you're here, ${payload.toName || 'there'}! Your ${rawBrand} account is ready. Explore the shop: ${siteBase}/shop`;
   return { subject, htmlContent, textContent };
 }
 
@@ -897,6 +1216,49 @@ export function buildEmailChangeAlertPayload(params: {
   };
 }
 
+export function buildVerifyEmailPayload(params: {
+  toEmail: string;
+  toName?: string;
+  actionUrl: string;
+}): VerifyEmailPayload {
+  return {
+    type: 'verify_email',
+    toEmail: params.toEmail.trim(),
+    toName: params.toName?.trim() || 'RODROW Shopper',
+    actionUrl: params.actionUrl.trim(),
+  };
+}
+
+export function buildPasswordResetLinkPayload(params: {
+  toEmail: string;
+  toName?: string;
+  actionUrl: string;
+}): PasswordResetLinkPayload {
+  return {
+    type: 'password_reset',
+    toEmail: params.toEmail.trim(),
+    toName: params.toName?.trim() || 'RODROW Customer',
+    actionUrl: params.actionUrl.trim(),
+  };
+}
+
+export function buildEmailChangeLinkPayload(params: {
+  toEmail: string;
+  toName?: string;
+  previousEmail: string;
+  newEmail: string;
+  actionUrl: string;
+}): EmailChangeLinkPayload {
+  return {
+    type: 'email_change',
+    toEmail: params.toEmail.trim(),
+    toName: params.toName?.trim() || 'RODROW Customer',
+    previousEmail: params.previousEmail.trim(),
+    newEmail: params.newEmail.trim(),
+    actionUrl: params.actionUrl.trim(),
+  };
+}
+
 export function buildTestEmailPayload(params: {
   toEmail: string;
   toName?: string;
@@ -1058,10 +1420,48 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
         }),
     },
     {
+      type: 'verify_email',
+      label: 'Email Verification (Action Link)',
+      category: 'Account',
+      description: 'Branded signup verification email containing the one-click confirmation button.',
+      createSamplePayload: ({ toEmail, toName }) =>
+        buildVerifyEmailPayload({
+          toEmail,
+          toName: toName || 'Tanvir Ahmed',
+          actionUrl: 'https://rodrow.com/account?verify=sample',
+        }),
+    },
+    {
+      type: 'password_reset',
+      label: 'Password Reset (Action Link)',
+      category: 'Account',
+      description: 'Branded password reset email featuring a prominent reset button and fallback URL.',
+      createSamplePayload: ({ toEmail, toName }) =>
+        buildPasswordResetLinkPayload({
+          toEmail,
+          toName: toName || 'Tanvir Ahmed',
+          actionUrl: 'https://rodrow.com/login?reset=sample',
+        }),
+    },
+    {
+      type: 'email_change',
+      label: 'Email Change (Action Link)',
+      category: 'Account',
+      description: 'Side-by-side previous and new email confirmation template with one-click approval button.',
+      createSamplePayload: ({ toEmail, toName }) =>
+        buildEmailChangeLinkPayload({
+          toEmail,
+          toName: toName || 'Tanvir Ahmed',
+          previousEmail: toEmail,
+          newEmail: 'updated-address@example.com',
+          actionUrl: 'https://rodrow.com/account?emailChange=sample',
+        }),
+    },
+    {
       type: 'welcome_notice',
       label: 'Welcome Notice',
       category: 'Account',
-      description: 'Greeting template for newly registered RODROW shoppers.',
+      description: 'Greeting email sent automatically through Brevo when a new shopper signs up.',
       createSamplePayload: ({ toEmail, toName }) => ({
         type: 'welcome_notice',
         toEmail: toEmail.trim(),
@@ -1072,17 +1472,17 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
       type: 'custom_manual',
       label: 'Manual Custom Email',
       category: 'Admin',
-      description: 'Branded custom email template for manual admin messages, special announcements, and customer support.',
+      description: 'Clean personal email template for customer follow-ups, special updates, and order coordination.',
       createSamplePayload: ({ toEmail, toName, orderNumber, note }) =>
         buildCustomManualEmailPayload({
           toEmail,
           toName: toName || 'Tanvir Ahmed',
-          subject: 'Update Regarding Your RODROW Order',
-          badgeText: 'SUPPORT',
-          headline: 'Quick Update from RODROW Support',
+          subject: 'Quick note about your order',
+          badgeText: 'NOTE',
+          headline: 'A quick update on your order',
           message:
             note ||
-            'Hello! We wanted to share a quick update regarding your recent inquiry with RODROW Bangladesh.\n\nReply directly to this message or reach us on WhatsApp if you need anything else.',
+            'Just checking in regarding your recent order. We are ready to pack and hand it to our courier as soon as you confirm.\n\nReply anytime or drop us a line on WhatsApp if anything changed.',
           orderNumber: orderNumber || 'RDR-104281',
           ctaLabel: 'Track Your Order',
           ctaUrl: 'https://rodrow.com/track',
@@ -1134,7 +1534,7 @@ export async function sendTransactionalEmail(
       sent: false,
       skipped: false,
       reason:
-        'Wrong Brevo key type: VITE_BREVO_API_KEY is an SMTP key (xsmtpsib-...). Create an API v3 key starting with "xkeysib-" under Brevo → SMTP & API → API Keys.',
+        'Wrong Brevo key type: BREVO_API_KEY is an SMTP key (xsmtpsib-...). Create an API v3 key starting with "xkeysib-" under Brevo → SMTP & API → API Keys.',
     };
   }
   if (keyDiag.format === 'masked') {
@@ -1151,7 +1551,13 @@ export async function sendTransactionalEmail(
     return { sent: false, skipped: true, reason: 'Fetch API unavailable' };
   }
 
-  const { subject, htmlContent, textContent } = renderBrevoEmailContent(payload, senderName);
+  const { subject, htmlContent, textContent } = renderBrevoEmailContent(payload, senderName, {
+    siteUrl: brevoConfig?.siteUrl,
+    logoUrl: brevoConfig?.logoUrl,
+    supportPhone: brevoConfig?.supportPhone,
+    supportEmail: brevoConfig?.supportEmail,
+    supportAddress: brevoConfig?.supportAddress,
+  });
   const timeoutMs = options?.timeoutMs ?? 10000;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -1200,7 +1606,7 @@ export async function sendTransactionalEmail(
           sent: false,
           skipped: false,
           reason:
-            'Brevo responded with HTTP 401 (Key not found). Verify VITE_BREVO_API_KEY is an active Brevo v3 API key starting with "xkeysib-" (from SMTP & API → API Keys, not SMTP or MCP), without extra quotes or deleted keys.',
+            'Brevo responded with HTTP 401 (Key not found). Verify BREVO_API_KEY is an active Brevo v3 API key starting with "xkeysib-" (from SMTP & API → API Keys, not SMTP or MCP), without extra quotes or deleted keys.',
         };
       }
 
@@ -1208,7 +1614,7 @@ export async function sendTransactionalEmail(
         return {
           sent: false,
           skipped: false,
-          reason: `Brevo blocked the IP (${errMessage}). Disable "Authorized IPs" in Brevo → Security → Authorized IPs so storefront emails work from user browsers.`,
+          reason: `Brevo blocked the server IP (${errMessage}). Disable "Authorized IPs" in Brevo → Security → Authorized IPs or add the server IP to the allowlist.`,
         };
       }
 

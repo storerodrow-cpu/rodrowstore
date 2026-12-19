@@ -21,10 +21,14 @@ import {
   getEmailTemplateCatalog,
   isDeliverableCustomerEmail,
   renderBrevoEmailContent,
-  sendTransactionalEmail,
   type TransactionalEmailType,
 } from '../lib/email';
-import { getBrevoEnvConfig, getBrevoKeyDiagnostics, normalizeBrevoSenderEmail } from '../lib/env';
+import {
+  fetchServerEmailStatus,
+  sendAdminEmailViaServer,
+  type ServerEmailStatus,
+} from '../lib/emailClient';
+import { normalizeBrevoSenderEmail } from '../lib/env';
 import { db } from '../lib/firebase';
 import { isSafeEmbeddedHref } from '../lib/sanitizeHtml';
 import { useToastStore } from '../store/toastStore';
@@ -38,37 +42,37 @@ const MANUAL_PRESETS = [
     id: 'hold',
     label: 'On Hold Follow-up',
     badge: 'ON HOLD',
-    subject: 'Action Needed: Your Order is Temporarily On Hold',
-    headline: 'Quick Confirmation Needed Before Dispatch',
+    subject: 'Quick check needed on your order',
+    headline: 'A quick pause before we ship',
     message:
-      'Your order is currently placed on hold while our team verifies payment or delivery details.\n\nPlease reply to this email or confirm your active phone number and TrxID so we can ship your parcel right away.',
+      'We paused your order briefly while we verify payment or delivery details.\n\nReply here or drop your TrxID and active phone number on WhatsApp so we can dispatch your parcel right away.',
   },
   {
     id: 'cancel',
     label: 'Cancelled Notice',
     badge: 'CANCELLED',
-    subject: 'Update Regarding Your Cancelled Order',
-    headline: 'Order Cancellation Confirmation',
+    subject: 'Update on your cancelled order',
+    headline: 'Your order has been closed',
     message:
-      'As discussed or due to item unavailability, your order has been cancelled.\n\nIf you already paid via Send Money (bKash, Nagad, Rocket, or Upay), our team will verify and refund your payment within 24–48 hours.',
+      'As requested or due to item availability, your order has been cancelled.\n\nIf you already paid via bKash, Nagad, Rocket, or Upay, our team will verify and return any eligible amount within 24–48 hours.',
   },
   {
     id: 'payment',
     label: 'TrxID Verification',
     badge: 'PAYMENT CHECK',
-    subject: 'Please Confirm Your Send Money Transaction ID',
-    headline: 'Send Money Transaction ID Verification',
+    subject: 'Please confirm your TrxID',
+    headline: 'Send Money reference check',
     message:
-      'We could not match the Transaction ID (TrxID) entered on your order.\n\nPlease reply with a screenshot or the exact TrxID and sender wallet number so we can approve your order immediately.',
+      'We could not match the Transaction ID (TrxID) attached to your order yet.\n\nReply with the exact TrxID and sender wallet number so we can confirm payment and ship immediately.',
   },
   {
     id: 'general',
-    label: 'Custom Update',
-    badge: 'STORE UPDATE',
-    subject: 'Important Update from RODROW',
-    headline: 'Hello from RODROW Bangladesh',
+    label: 'Customer Note',
+    badge: 'NOTE',
+    subject: 'A quick note about your order',
+    headline: 'Checking in on your order',
     message:
-      'Thank you for shopping with RODROW.\n\nWe wanted to reach out with an update regarding your order and delivery timeline.',
+      'We wanted to share a quick update regarding your recent order.\n\nReply anytime if you have questions or need to adjust your delivery details.',
   },
 ] as const;
 
@@ -78,12 +82,27 @@ export default function AdminEmails() {
   const pushToast = useToastStore((s) => s.push);
   const [searchParams] = useSearchParams();
 
-  const brevoEnv = getBrevoEnvConfig();
-  const brevoKeyDiag = getBrevoKeyDiagnostics(brevoEnv.apiKey);
-  const effectiveSenderEmail = normalizeBrevoSenderEmail(settings?.brevoSenderEmail || brevoEnv.senderEmail || '');
-  const effectiveSenderName = (settings?.brevoSenderName || brevoEnv.senderName || 'RODROW').trim() || 'RODROW';
-  const brevoKeyInvalid = brevoKeyDiag.format === 'smtp_key' || brevoKeyDiag.format === 'masked';
-  const brevoReady = Boolean(brevoEnv.apiKey && effectiveSenderEmail && !brevoKeyInvalid);
+  const [serverStatus, setServerStatus] = useState<ServerEmailStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchServerEmailStatus().then((st) => {
+      if (active) setServerStatus(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveSenderEmail = normalizeBrevoSenderEmail(settings?.brevoSenderEmail || '');
+  const effectiveSenderName = (settings?.brevoSenderName || serverStatus?.senderName || 'RODROW').trim() || 'RODROW';
+  const brevoKeyInvalid = serverStatus?.keyFormat === 'smtp_key' || serverStatus?.keyFormat === 'masked';
+  const brevoReady = Boolean(
+    serverStatus?.configured &&
+      !brevoKeyInvalid &&
+      (serverStatus?.senderConfigured || effectiveSenderEmail),
+  );
+  const displaySenderLabel = effectiveSenderEmail || serverStatus?.senderEmailMasked || 'server default';
 
   const { data: customers = [] } = useQuery<UserProfile[]>({
     queryKey: ['admin-email-customers', isAdmin],
@@ -99,15 +118,25 @@ export default function AdminEmails() {
   const [tab, setTab] = useState<EmailHubTab>('compose');
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>('desktop');
 
+  const emailBranding = useMemo(
+    () => ({
+      siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+      supportPhone: settings?.supportPhone,
+      supportEmail: settings?.supportEmail,
+      supportAddress: settings?.supportAddress,
+    }),
+    [settings?.supportPhone, settings?.supportEmail, settings?.supportAddress],
+  );
+
   // Manual Email Composer State
   const [toEmail, setToEmail] = useState(() => searchParams.get('to') || '');
   const [toName, setToName] = useState(() => searchParams.get('name') || '');
   const [orderNumber, setOrderNumber] = useState(() => searchParams.get('order') || '');
-  const [subject, setSubject] = useState('Update Regarding Your RODROW Order');
-  const [badgeText, setBadgeText] = useState('STORE UPDATE');
-  const [headline, setHeadline] = useState('Update from RODROW Support');
+  const [subject, setSubject] = useState('A quick note about your order');
+  const [badgeText, setBadgeText] = useState('NOTE');
+  const [headline, setHeadline] = useState('Checking in on your order');
   const [message, setMessage] = useState(
-    'We wanted to share an update regarding your recent RODROW order.\n\nIf you have any questions, reply to this email or contact our Dhaka support desk.',
+    'We wanted to share a quick update regarding your recent order.\n\nReply anytime if you need help with sizing, timing, or delivery details.',
   );
   const [ctaLabel, setCtaLabel] = useState('Track Order');
   const [ctaUrl, setCtaUrl] = useState('');
@@ -160,8 +189,8 @@ export default function AdminEmails() {
   );
 
   const manualPreview = useMemo(
-    () => renderBrevoEmailContent(manualPayload, effectiveSenderName),
-    [manualPayload, effectiveSenderName],
+    () => renderBrevoEmailContent(manualPayload, effectiveSenderName, emailBranding),
+    [manualPayload, effectiveSenderName, emailBranding],
   );
 
   const activeTemplateMeta = useMemo(
@@ -193,8 +222,8 @@ export default function AdminEmails() {
   );
 
   const activeTemplatePreview = useMemo(
-    () => renderBrevoEmailContent(activeTemplatePayload, effectiveSenderName),
-    [activeTemplatePayload, effectiveSenderName],
+    () => renderBrevoEmailContent(activeTemplatePayload, effectiveSenderName, emailBranding),
+    [activeTemplatePayload, effectiveSenderName, emailBranding],
   );
 
   const handleSendManualEmail = async (e: FormEvent) => {
@@ -213,22 +242,22 @@ export default function AdminEmails() {
       setManualFeedback({ kind: 'error', text: 'Optional button URL must start with https:// or http://' });
       return;
     }
-    if (!brevoEnv.apiKey || !effectiveSenderEmail) {
+    if (!brevoReady) {
       setManualFeedback({
         kind: 'error',
-        text: 'Configure VITE_BREVO_API_KEY and a verified Brevo Sender Email in Store Settings first.',
+        text: 'Server-side Brevo is not configured yet. Set BREVO_API_KEY and BREVO_SENDER_EMAIL in your server environment.',
       });
       return;
     }
 
     setSendingManual(true);
     try {
-      const result = await sendTransactionalEmail(
+      const result = await sendAdminEmailViaServer(
         {
           enabled: true,
-          apiKey: brevoEnv.apiKey,
-          senderEmail: effectiveSenderEmail,
+          senderEmail: effectiveSenderEmail || undefined,
           senderName: effectiveSenderName,
+          ...emailBranding,
         },
         manualPayload,
       );
@@ -269,22 +298,22 @@ export default function AdminEmails() {
       setTemplateFeedback({ kind: 'error', text: 'Enter a valid test recipient email address.' });
       return;
     }
-    if (!brevoEnv.apiKey || !effectiveSenderEmail) {
+    if (!brevoReady) {
       setTemplateFeedback({
         kind: 'error',
-        text: 'Configure VITE_BREVO_API_KEY and a verified Brevo Sender Email in Store Settings to send live test emails.',
+        text: 'Set server-side BREVO_API_KEY and BREVO_SENDER_EMAIL to send live test emails.',
       });
       return;
     }
 
     setSendingTemplateTest(true);
     try {
-      const result = await sendTransactionalEmail(
+      const result = await sendAdminEmailViaServer(
         {
           enabled: true,
-          apiKey: brevoEnv.apiKey,
-          senderEmail: effectiveSenderEmail,
+          senderEmail: effectiveSenderEmail || undefined,
           senderName: effectiveSenderName,
+          ...emailBranding,
         },
         activeTemplatePayload,
       );
@@ -345,42 +374,53 @@ export default function AdminEmails() {
         </div>
       </div>
 
-      {/* Brevo Status Bar */}
-      <div
-        className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
-          brevoReady
-            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-            : 'bg-amber-50 border-amber-200 text-amber-900'
-        }`}
-      >
-        <div className="flex items-center gap-2">
-          {brevoReady ? (
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-          )}
-          <span>
-            {brevoReady ? (
-              <>
-                Brevo {brevoKeyDiag.format === 'v3_api' ? 'ready' : 'configured (verify key starts with xkeysib-)'} · Sender:{' '}
-                <strong className="font-mono">{effectiveSenderName} &lt;{effectiveSenderEmail}&gt;</strong>
-              </>
-            ) : brevoKeyDiag.format === 'smtp_key' ? (
-              'VITE_BREVO_API_KEY is an SMTP key (xsmtpsib-...). Replace it with an API v3 key (xkeysib-...) from Brevo → SMTP & API → API Keys.'
-            ) : brevoKeyDiag.format === 'masked' ? (
-              'VITE_BREVO_API_KEY appears masked. Paste the full unmasked xkeysib-... key from Brevo → SMTP & API → API Keys.'
-            ) : (
-              'Brevo API key or verified Sender Email is missing. You can still preview all templates below.'
-            )}
-          </span>
-        </div>
-        <Link
-          to="/admin/settings"
-          className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
+      {/* Server-side Brevo Status Bar */}
+      <div className="space-y-2.5">
+        <div
+          className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
+            brevoReady
+              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
         >
-          <SettingsIcon className="w-3.5 h-3.5" />
-          <span>Brevo Settings</span>
-        </Link>
+          <div className="flex items-center gap-2">
+            {brevoReady ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            )}
+            <span>
+              {!serverStatus ? (
+                'Checking server-side Brevo status...'
+              ) : brevoReady ? (
+                <>
+                  Server-side Brevo {serverStatus.keyFormat === 'v3_api' ? 'ready' : 'configured (verify key starts with xkeysib-)'} · Sender:{' '}
+                  <strong className="font-mono">{effectiveSenderName} &lt;{displaySenderLabel}&gt;</strong>
+                </>
+              ) : serverStatus.keyFormat === 'smtp_key' ? (
+                'Server BREVO_API_KEY is an SMTP key (xsmtpsib-...). Replace it with an API v3 key (xkeysib-...) from Brevo → SMTP & API → API Keys.'
+              ) : serverStatus.keyFormat === 'masked' ? (
+                'Server BREVO_API_KEY appears masked. Paste the full unmasked xkeysib-... key into your server environment.'
+              ) : (
+                'Server BREVO_API_KEY or BREVO_SENDER_EMAIL is missing. You can still preview all 13 templates below.'
+              )}
+            </span>
+          </div>
+          <Link
+            to="/admin/settings"
+            className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
+          >
+            <SettingsIcon className="w-3.5 h-3.5" />
+            <span>Email Settings</span>
+          </Link>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-[11px] text-slate-600 leading-relaxed">
+          <strong className="text-[#081B33]">Auth verification &amp; reset links:</strong>{' '}
+          Signup welcome emails and all order updates send directly via Brevo on the server. To also deliver Firebase&apos;s own verification, password reset, and email-change links from Brevo, enable Custom SMTP in{' '}
+          <strong>Firebase Console → Authentication → Templates → SMTP Settings</strong> using{' '}
+          <code className="font-mono text-[#081B33]">smtp-relay.brevo.com:587</code>.
+        </div>
       </div>
 
       {/* TAB 1: MANUAL EMAIL COMPOSER */}

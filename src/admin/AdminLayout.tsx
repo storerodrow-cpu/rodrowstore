@@ -61,16 +61,14 @@ export default function AdminLayout() {
     }`;
 
   const sidebarContent = (
-    <div className="flex flex-col h-full bg-[#081B33] text-white">
-      <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-        <div className="bg-white px-2.5 py-1 rounded-md">
-          <img src={LOGO_URL} alt="RODROW" className="h-5 w-auto object-contain" />
-        </div>
+    <div className="flex flex-col h-full bg-[#081B33] text-white border-r border-slate-900">
+      <div className="h-14 px-4 bg-white border-b border-slate-200 flex items-center justify-between">
+        <img src={LOGO_URL} alt="RODROW" className="h-6 w-auto object-contain" />
         <button
           type="button"
           onClick={() => setDrawerOpen(false)}
           aria-label="Close admin sidebar"
-          className="lg:hidden p-1 text-slate-400 hover:text-white"
+          className="lg:hidden p-1 text-slate-500 hover:text-[#081B33] cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>

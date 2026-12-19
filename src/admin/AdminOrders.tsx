@@ -13,9 +13,9 @@ import {
   buildOrderInTransitEmailPayload,
   buildOrderOnHoldEmailPayload,
   isDeliverableCustomerEmail,
-  sendTransactionalEmail,
 } from '../lib/email';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { sendOrderEmailViaServer } from '../lib/emailClient';
+import { db } from '../lib/firebase';
 import { formatBDT, formatShortDate } from '../lib/format';
 import { printPage } from '../lib/platform';
 import { useToastStore } from '../store/toastStore';
@@ -142,12 +142,16 @@ export default function AdminOrders() {
           enabled: settings?.brevoEnabled ?? true,
           senderEmail: settings?.brevoSenderEmail,
           senderName: settings?.brevoSenderName,
+          siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+          supportPhone: settings?.supportPhone,
+          supportEmail: settings?.supportEmail,
+          supportAddress: settings?.supportAddress,
         };
 
         let emailResult = { sent: false, skipped: true } as { sent: boolean; skipped?: boolean; reason?: string };
 
         if (isDeliveredTransition) {
-          emailResult = await sendTransactionalEmail(
+          emailResult = await sendOrderEmailViaServer(
             brevoConfig,
             buildOrderDeliveredEmailPayload({
               toEmail: customerEmail,
@@ -160,7 +164,7 @@ export default function AdminOrders() {
             }),
           );
         } else if (isHoldTransition) {
-          emailResult = await sendTransactionalEmail(
+          emailResult = await sendOrderEmailViaServer(
             brevoConfig,
             buildOrderOnHoldEmailPayload({
               toEmail: customerEmail,
@@ -177,7 +181,7 @@ export default function AdminOrders() {
             }),
           );
         } else if (isCancelledTransition) {
-          emailResult = await sendTransactionalEmail(
+          emailResult = await sendOrderEmailViaServer(
             brevoConfig,
             buildOrderCancelledEmailPayload({
               toEmail: customerEmail,
@@ -195,7 +199,7 @@ export default function AdminOrders() {
             }),
           );
         } else {
-          emailResult = await sendTransactionalEmail(
+          emailResult = await sendOrderEmailViaServer(
             brevoConfig,
             buildOrderInTransitEmailPayload({
               toEmail: customerEmail,
@@ -306,7 +310,10 @@ export default function AdminOrders() {
       );
       pushToast(`Order ${order.orderNumber} updated to ${nextStatus.replace(/_/g, ' ')}`, 'success');
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
+      pushToast(
+        err instanceof Error ? err.message : 'Failed to update order status. Please check permissions and retry.',
+        'error',
+      );
     } finally {
       setUpdating(false);
     }

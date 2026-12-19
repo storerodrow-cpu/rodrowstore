@@ -90,6 +90,15 @@ export default function ProductDetails() {
     }
   }, [product?.id]);
 
+  useEffect(() => {
+    if (!zoomOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setZoomOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zoomOpen]);
+
   const activeVariantObj = useMemo(() => {
     if (!product?.variantOptions || !selectedVariant) return null;
     return product.variantOptions.find((v) => v.name === selectedVariant) || null;
@@ -148,8 +157,13 @@ export default function ProductDetails() {
     .slice(0, 4);
 
   const reviewSummary = calculateReviewSummary(reviews);
-  const displayRating = reviewSummary.totalReviews > 0 ? reviewSummary.averageRating : (product.ratingAvg || 4.8);
   const displayReviewCount = reviewSummary.totalReviews > 0 ? reviewSummary.totalReviews : (product.ratingCount || 0);
+  const displayRating =
+    reviewSummary.totalReviews > 0
+      ? reviewSummary.averageRating
+      : (product.ratingCount ?? 0) > 0
+        ? (product.ratingAvg ?? 0)
+        : 0;
   const eligibleOrder = user ? findEligibleOrderForProduct(myOrders, product.id) : null;
   const alreadyReviewed = Boolean(user && reviews.some((r) => r.uid === user.uid));
   const wishlisted = wishlistIds.includes(product.id);
@@ -305,15 +319,19 @@ export default function ProductDetails() {
       price: effectivePrice,
       availability: isOutOfStock ? 'https://schema.org/OutOfStock' : 'https://schema.org/InStock',
     },
-    aggregateRating: {
-      '@type': 'AggregateRating',
-      ratingValue: displayRating,
-      reviewCount: Math.max(1, displayReviewCount),
-    },
+    ...(displayReviewCount > 0
+      ? {
+          aggregateRating: {
+            '@type': 'AggregateRating',
+            ratingValue: displayRating,
+            reviewCount: displayReviewCount,
+          },
+        }
+      : {}),
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 space-y-8">
+    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 space-y-6">
       <SeoHead
         title={product.seoTitle || `${product.name} – RODROW Bangladesh`}
         description={product.seoDescription || plainDescription.slice(0, 155)}
@@ -448,9 +466,15 @@ export default function ProductDetails() {
 
                 <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
                   <a href="#reviews" className="inline-flex items-center gap-1 font-medium text-[#081B33] hover:text-[#FF5500]">
-                    <Star className="w-3.5 h-3.5 fill-[#FF5500] text-[#FF5500]" />
-                    <span className="font-bold tabular-nums">{displayRating.toFixed(1)}</span>
-                    <span className="text-slate-500 tabular-nums">({displayReviewCount} reviews)</span>
+                    <Star className={`w-3.5 h-3.5 ${displayReviewCount > 0 ? 'fill-[#FF5500] text-[#FF5500]' : 'text-slate-300'}`} />
+                    {displayReviewCount > 0 ? (
+                      <>
+                        <span className="font-bold tabular-nums">{displayRating.toFixed(1)}</span>
+                        <span className="text-slate-500 tabular-nums">({displayReviewCount} reviews)</span>
+                      </>
+                    ) : (
+                      <span className="text-slate-500">New arrival</span>
+                    )}
                   </a>
                   <span className="text-slate-300">|</span>
                   <a href="#qa" className="text-slate-500 hover:text-[#081B33]">
@@ -614,7 +638,7 @@ export default function ProductDetails() {
 
       {/* Full-Width Rich Product Description */}
       {sanitizedDescriptionHtml && (
-        <section id="description" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-3">
+        <section id="description" className="scroll-mt-24 pt-5 border-t border-slate-200 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Product Description &amp; Details</h2>
           </div>
@@ -626,7 +650,7 @@ export default function ProductDetails() {
       )}
 
       {/* Verified Buyer Reviews */}
-      <section id="reviews" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-5">
+      <section id="reviews" className="scroll-mt-24 pt-5 border-t border-slate-200 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Verified Buyer Reviews</h2>
@@ -795,7 +819,7 @@ export default function ProductDetails() {
       </section>
 
       {/* Customer Q&A Section */}
-      <section id="qa" className="scroll-mt-24 pt-6 border-t border-slate-200 space-y-4">
+      <section id="qa" className="scroll-mt-24 pt-5 border-t border-slate-200 space-y-3.5">
         <div className="flex items-center gap-2">
           <HelpCircle className="w-4 h-4 text-[#FF5500]" />
           <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Questions &amp; Answers ({questions.length})</h2>
@@ -851,7 +875,7 @@ export default function ProductDetails() {
 
       {/* Related Products */}
       {related.length > 0 && (
-        <section className="space-y-3 pt-6 border-t border-slate-200">
+        <section className="space-y-3 pt-5 border-t border-slate-200">
           <h2 className="text-base font-bold text-[#081B33]">Related Products</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
             {related.map((item) => (
@@ -863,7 +887,7 @@ export default function ProductDetails() {
 
       {/* Recently Viewed */}
       {recentlyViewed.length > 0 && (
-        <section className="space-y-3 pt-6 border-t border-slate-200">
+        <section className="space-y-3 pt-5 border-t border-slate-200">
           <h2 className="text-base font-bold text-[#081B33]">Recently Viewed</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
             {recentlyViewed.map((item) => (

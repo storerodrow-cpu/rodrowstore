@@ -59,13 +59,12 @@ export default function Home() {
   const pushToast = useToastStore((s) => s.push);
   const t = COPY[language];
 
-  // Auto-sliding & swipeable Hero Slider
   const slides = useMemo(() => {
     const heroBanners = banners.filter((b) => b.placement === 'hero' && b.active);
     if (heroBanners.length > 0) {
       return heroBanners.map((b) => ({
         id: b.id,
-        badge: 'Official Store',
+        badge: 'Official Collection',
         title: b.title,
         subtitle: b.subtitle,
         ctaText: 'Shop Now',
@@ -78,11 +77,11 @@ export default function Home() {
     return [
       {
         id: 'default',
-        badge: 'Bangladesh Everyday Essentials',
+        badge: 'Everyday Essentials · Bangladesh',
         title: settings?.heroTitle || 'Built for everyday speed and clean utility.',
         subtitle:
           settings?.heroSubtitle ||
-          'Curated smart wearables, audio gear, minimalist carry, and tailored essentials delivered across 64 districts.',
+          'Curated smart wearables, audio gear, minimalist carry, and breathable essentials delivered across 64 districts.',
         ctaText: settings?.heroCtaText || 'Shop Collection',
         image: settings?.heroImage || '/src/assets/images/hero_rodrow_flagship_1797511596464.jpg',
         link: '/shop',
@@ -97,14 +96,13 @@ export default function Home() {
     if (slides.length <= 1) return;
     const timer = setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % slides.length);
-    }, 5000);
+    }, 5500);
     return () => clearInterval(timer);
   }, [slides.length]);
 
   const activeSlide = slides[slideIndex % slides.length] || slides[0];
   const countdown = useCountdown(settings?.flashSaleEndTime || flashSales[0]?.endsAt);
 
-  // Flash sale matched products
   const flashSaleProducts = useMemo(() => {
     const items = flashSales
       .map((fs) => {
@@ -123,13 +121,11 @@ export default function Home() {
     }));
   }, [flashSales, products]);
 
-  // Daily deals / trending carousel
   const trendingProducts = useMemo(() => {
     return [...products].sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0)).slice(0, 8);
   }, [products]);
 
-  // Infinite scroll Just For You grid
-  const [visibleCount, setVisibleCount] = useState(6);
+  const [visibleCount, setVisibleCount] = useState(8);
   const loadMoreRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -141,7 +137,7 @@ export default function Home() {
           setVisibleCount((prev) => Math.min(products.length, prev + 4));
         }
       },
-      { rootMargin: '140px' },
+      { rootMargin: '160px' },
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -150,17 +146,17 @@ export default function Home() {
   const justForYouProducts = products.slice(0, visibleCount);
 
   return (
-    <div className="space-y-7 sm:space-y-10 pb-10">
+    <div className="space-y-8 sm:space-y-12 pb-12">
       <SeoHead
         title="RODROW – Everyday Tech & Apparel Store Bangladesh"
         description="Shop curated smart tech, audio gear, bags, and apparel across all 64 districts of Bangladesh with bKash, Nagad, Rocket, Upay & Cash on Delivery."
         canonicalPath="/"
       />
 
-      {/* Section 1: Auto-Sliding & Swipeable Hero Banner Slider */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-6 pt-3 sm:pt-5">
+      {/* Hero Editorial Split */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6">
         <div
-          className="relative rounded-2xl overflow-hidden border border-slate-200 bg-[#081B33] text-white"
+          className="relative rounded-2xl overflow-hidden bg-[#081B33] text-white"
           onTouchStart={(e) => {
             touchStartX.current = e.touches[0]?.clientX ?? null;
           }}
@@ -173,7 +169,7 @@ export default function Home() {
           }}
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-            <div className="order-1 lg:order-2 lg:col-span-6 aspect-[16/9] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[340px] lg:h-full w-full overflow-hidden">
+            <div className="order-1 lg:order-2 lg:col-span-6 aspect-[16/10] lg:aspect-auto lg:min-h-[380px] w-full overflow-hidden">
               <FallbackImage
                 src={activeSlide.image}
                 alt={activeSlide.title}
@@ -182,29 +178,29 @@ export default function Home() {
               />
             </div>
 
-            <div className="order-2 lg:order-1 lg:col-span-6 p-5 sm:p-8 lg:p-10 flex flex-col justify-center space-y-3 sm:space-y-4">
+            <div className="order-2 lg:order-1 lg:col-span-6 p-6 sm:p-10 lg:p-12 flex flex-col justify-center space-y-4">
               {activeSlide.badge && (
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[#FF8A00]">
+                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#FF8A00]">
                   {activeSlide.badge}
                 </p>
               )}
-              <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-extrabold leading-[1.15] tracking-tight text-balance">
+              <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.12] tracking-tight text-balance">
                 {activeSlide.title}
               </h1>
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed line-clamp-2 max-w-lg">
+              <p className="text-[13px] sm:text-sm text-slate-300 leading-relaxed max-w-md">
                 {activeSlide.subtitle}
               </p>
-              <div className="flex items-center gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
                   to={activeSlide.link || '/shop'}
-                  className="inline-flex items-center gap-1.5 h-10 px-5 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-2 h-11 px-6 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] transition-colors whitespace-nowrap shrink-0"
                 >
                   <span>{activeSlide.ctaText || 'Shop Now'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
                 <Link
                   to="/track"
-                  className="inline-flex items-center h-10 px-4 rounded-lg border border-white/25 bg-white/10 text-white text-xs sm:text-sm font-medium hover:bg-white/15 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center h-11 px-5 rounded-lg border border-white/25 text-white text-xs sm:text-sm font-medium hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
                 >
                   {t.trackOrder}
                 </Link>
@@ -214,7 +210,7 @@ export default function Home() {
 
           {slides.length > 1 && (
             <>
-              <div className="hidden sm:flex items-center gap-1.5 absolute bottom-3 right-3 z-10">
+              <div className="hidden sm:flex items-center gap-1.5 absolute bottom-4 right-4 z-10">
                 <button
                   type="button"
                   onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
@@ -232,7 +228,7 @@ export default function Home() {
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex items-center justify-center gap-1.5 pb-2.5 lg:pb-0 lg:absolute lg:bottom-4 lg:left-10">
+              <div className="flex items-center justify-center gap-1.5 pb-3 lg:pb-0 lg:absolute lg:bottom-5 lg:left-12">
                 {slides.map((s, idx) => (
                   <button
                     key={s.id}
@@ -240,7 +236,7 @@ export default function Home() {
                     onClick={() => setSlideIndex(idx)}
                     aria-label={`Slide ${idx + 1}`}
                     className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === slideIndex ? 'w-5 bg-[#FF5500]' : 'w-1.5 bg-white/40'
+                      idx === slideIndex ? 'w-6 bg-[#FF5500]' : 'w-1.5 bg-white/35'
                     }`}
                   />
                 ))}
@@ -249,49 +245,49 @@ export default function Home() {
           )}
         </div>
 
-        {/* Compact 4-item trust bar */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 mt-3">
-          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+        {/* Quiet hairline trust strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-4 border-b border-slate-200 mt-1 text-xs">
+          <div className="flex items-center gap-2.5">
             <Truck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11.5px] font-medium text-[#081B33] truncate">
+            <span className="font-medium text-[#081B33] truncate">
               Dhaka {formatBDT(settings?.dhakaDeliveryCharge ?? 60, bnNumbers)} · Nationwide {formatBDT(settings?.outsideDhakaDeliveryCharge ?? 120, bnNumbers)}
             </span>
           </div>
-          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <Smartphone className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11.5px] font-medium text-[#081B33] truncate">bKash, Nagad, Upay &amp; COD</span>
+            <span className="font-medium text-[#081B33] truncate">bKash, Nagad, Upay &amp; COD</span>
           </div>
-          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11.5px] font-medium text-[#081B33] truncate">100% Authentic Warranty</span>
+            <span className="font-medium text-[#081B33] truncate">Authentic Warranty</span>
           </div>
-          <div className="bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <Undo2 className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="text-[11.5px] font-medium text-[#081B33] truncate">7-Day Easy Return</span>
+            <span className="font-medium text-[#081B33] truncate">7-Day Easy Exchange</span>
           </div>
         </div>
       </section>
 
-      {/* Section 2: Compact Horizontal Category Icon Row */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-6 space-y-2.5">
+      {/* Categories Strip */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-sm sm:text-base font-bold text-[#081B33]">{t.categories}</h2>
+          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.categories}</h2>
           <Link to="/shop" className="text-xs font-semibold text-[#FF5500] hover:underline">
             {t.browseAll}
           </Link>
         </div>
 
-        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar pb-1">
+        <div className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar pb-1">
           {categories.map((cat) => (
             <Link
               key={cat.id}
               to={`/shop?category=${cat.slug}`}
-              className="group shrink-0 flex flex-col items-center gap-1.5 w-[72px] sm:w-20 text-center"
+              className="group shrink-0 flex flex-col items-center gap-2 w-[76px] sm:w-[88px] text-center"
             >
-              <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-full overflow-hidden border border-slate-200 bg-white shadow-xs group-hover:border-[#FF5500] transition-colors">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden border border-slate-200 bg-white group-hover:border-[#081B33] transition-colors">
                 <FallbackImage src={cat.image} alt={cat.name} className="w-full h-full object-cover" />
               </div>
-              <span className="text-[11px] font-medium text-[#081B33] group-hover:text-[#FF5500] line-clamp-1">
+              <span className="text-[11.5px] font-medium text-[#081B33] group-hover:text-[#FF5500] line-clamp-1 transition-colors">
                 {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
               </span>
             </Link>
@@ -299,72 +295,71 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Section 3: Flash Sale with Countdown & Sold Progress Bar */}
-      {(settings?.flashSaleActive !== false) && flashSaleProducts.length > 0 && (
-        <section className="max-w-6xl mx-auto px-3 sm:px-6">
-          <div className="bg-white border border-slate-200/90 rounded-2xl p-3.5 sm:p-5 space-y-3.5 shadow-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
-              <div className="flex items-center gap-2.5">
-                <span className="inline-flex items-center gap-1 text-sm sm:text-base font-extrabold text-[#FF5500]">
-                  <Flame className="w-4 h-4 fill-[#FF5500]" />
-                  {t.flashSale}
+      {/* Flash Sale Section */}
+      {settings?.flashSaleActive !== false && flashSaleProducts.length > 0 && (
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="inline-flex items-center gap-1.5 text-base sm:text-lg font-bold text-[#081B33] tracking-tight">
+                <Flame className="w-4 h-4 text-[#FF5500] fill-[#FF5500]" />
+                <span>{t.flashSale}</span>
+              </h2>
+              <div className="inline-flex items-center gap-1 text-xs font-mono font-bold tabular-nums text-[#081B33]">
+                <span className="text-[11px] font-sans font-medium text-slate-500 mr-1">Ends in</span>
+                <span className="px-2 py-0.5 rounded bg-[#081B33] text-white">
+                  {formatNumberLocale(Number(countdown.hours), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
                 </span>
-                <div className="flex items-center gap-1 text-xs font-mono font-bold tabular-nums">
-                  <span className="px-1.5 py-0.5 rounded bg-[#081B33] text-white">
-                    {formatNumberLocale(Number(countdown.hours), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                  </span>
-                  <span className="text-[#081B33]">:</span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#081B33] text-white">
-                    {formatNumberLocale(Number(countdown.mins), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                  </span>
-                  <span className="text-[#081B33]">:</span>
-                  <span className="px-1.5 py-0.5 rounded bg-[#FF5500] text-white">
-                    {formatNumberLocale(Number(countdown.secs), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                  </span>
-                </div>
+                <span>:</span>
+                <span className="px-2 py-0.5 rounded bg-[#081B33] text-white">
+                  {formatNumberLocale(Number(countdown.mins), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
+                </span>
+                <span>:</span>
+                <span className="px-2 py-0.5 rounded bg-[#FF5500] text-white">
+                  {formatNumberLocale(Number(countdown.secs), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
+                </span>
               </div>
-
-              <Link to="/shop?discounted=true" className="text-xs font-semibold text-[#FF5500] hover:underline">
-                Shop All Deals
-              </Link>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              {flashSaleProducts.slice(0, 4).map(({ product, flashPrice, soldPct }) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  flashPrice={flashPrice}
-                  flashSoldPercent={soldPct}
-                />
-              ))}
-            </div>
+            <Link to="/shop?discounted=true" className="text-xs font-semibold text-[#FF5500] hover:underline">
+              Shop All Deals →
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+            {flashSaleProducts.slice(0, 4).map(({ product, flashPrice, soldPct }) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                flashPrice={flashPrice}
+                flashSoldPercent={soldPct}
+              />
+            ))}
           </div>
         </section>
       )}
 
-      {/* Section 4: Voucher / Coupon Strip */}
+      {/* Vouchers Strip */}
       {coupons.length > 0 && (
-        <section className="max-w-6xl mx-auto px-3 sm:px-6 space-y-2.5">
+        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3">
           <div className="flex items-center gap-1.5 text-sm font-bold text-[#081B33]">
             <TicketPercent className="w-4 h-4 text-[#FF5500]" />
             <h2>Collect Vouchers</h2>
           </div>
 
-          <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
             {coupons.map((coupon) => {
               const collected = collectedCoupons.includes(coupon.code);
               return (
                 <div
                   key={coupon.code}
-                  className="shrink-0 w-64 bg-white border border-dashed border-[#FF5500]/50 rounded-xl p-3 flex items-center justify-between gap-2.5"
+                  className="shrink-0 w-72 bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3"
                 >
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold font-mono text-[#081B33]">{coupon.code}</p>
-                    <p className="text-[11px] font-semibold text-[#FF5500] truncate">
-                      {coupon.type === 'percent' ? `${coupon.value}% OFF` : `${formatBDT(coupon.value, bnNumbers)} OFF`}
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-bold font-mono text-[#081B33]">{coupon.code}</p>
+                    <p className="text-[12px] font-semibold text-[#FF5500] truncate">
+                      {coupon.type === 'percent' ? `${coupon.value}% off` : `${formatBDT(coupon.value, bnNumbers)} off`}
                     </p>
-                    <p className="text-[10px] text-slate-500">Min. order {formatBDT(coupon.minOrder, bnNumbers)}</p>
+                    <p className="text-[11px] text-slate-500">Min. spend {formatBDT(coupon.minOrder, bnNumbers)}</p>
                   </div>
                   <button
                     type="button"
@@ -372,10 +367,10 @@ export default function Home() {
                       collectCoupon(coupon.code);
                       pushToast(`Voucher ${coupon.code} saved for checkout`, 'success');
                     }}
-                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold shrink-0 inline-flex items-center gap-1 cursor-pointer ${
+                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors ${
                       collected
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-[#FF5500] text-white hover:bg-[#E04800]'
+                        : 'bg-[#081B33] text-white hover:bg-[#FF5500]'
                     }`}
                   >
                     {collected && <Check className="w-3 h-3" />}
@@ -388,37 +383,37 @@ export default function Home() {
         </section>
       )}
 
-      {/* Section 5: Daily Deals / Trending Horizontal Carousel */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-6 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm sm:text-base font-bold text-[#081B33]">{t.dailyDeals}</h2>
+      {/* Daily Deals / Trending Carousel */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
+          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.dailyDeals}</h2>
           <Link to="/shop?sort=popular" className="text-xs font-semibold text-[#FF5500] hover:underline">
-            View All
+            View All →
           </Link>
         </div>
 
-        <div className="flex gap-3 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1">
+        <div className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1">
           {trendingProducts.map((product) => (
-            <div key={product.id} className="shrink-0 w-[168px] sm:w-[220px] snap-start">
+            <div key={product.id} className="shrink-0 w-[172px] sm:w-[230px] snap-start">
               <ProductCard product={product} />
             </div>
           ))}
         </div>
       </section>
 
-      {/* Section 6: Official Brand / Mall Showcase */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-6 space-y-3">
+      {/* Brand Showcase */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <BadgeCheck className="w-4 h-4 text-[#FF5500]" />
-            <h2 className="text-sm sm:text-base font-bold text-[#081B33]">{t.mallTitle}</h2>
+            <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.mallTitle}</h2>
           </div>
           <Link to="/shop" className="text-xs font-semibold text-[#FF5500] hover:underline">
-            Official Stores
+            Browse Lines
           </Link>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
           {[
             { brand: 'RODROW Tech', cat: 'smart-tech', img: '/src/assets/images/product_smartwatch_pro_1797511595020.jpg', sub: 'Wearables & Kits' },
             { brand: 'RODROW Audio', cat: 'audio-gear', img: '/src/assets/images/product_earbuds_anc_1797511595438.jpg', sub: 'ANC Sound' },
@@ -428,13 +423,15 @@ export default function Home() {
             <Link
               key={b.brand}
               to={`/shop?category=${b.cat}`}
-              className="group bg-white border border-slate-200/85 rounded-xl p-2.5 flex items-center gap-2.5 hover:border-[#FF5500]/50 transition-colors"
+              className="group bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-3 hover:border-[#081B33] transition-colors"
             >
-              <div className="w-11 h-11 rounded-lg overflow-hidden bg-slate-100 shrink-0">
+              <div className="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0">
                 <FallbackImage src={b.img} alt={b.brand} className="w-full h-full object-cover" />
               </div>
               <div className="min-w-0">
-                <p className="text-xs font-bold text-[#081B33] group-hover:text-[#FF5500] truncate">{b.brand}</p>
+                <p className="text-xs sm:text-[13px] font-bold text-[#081B33] group-hover:text-[#FF5500] truncate transition-colors">
+                  {b.brand}
+                </p>
                 <p className="text-[11px] text-slate-500 truncate">{b.sub}</p>
               </div>
             </Link>
@@ -442,10 +439,10 @@ export default function Home() {
         </div>
       </section>
 
-      {/* Section 7: Infinite Scroll "Just For You" Grid */}
-      <section className="max-w-6xl mx-auto px-3 sm:px-6 space-y-3.5">
+      {/* Just For You Grid */}
+      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
         <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-          <h2 className="text-sm sm:text-lg font-bold text-[#081B33]">{t.justForYou}</h2>
+          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.justForYou}</h2>
           <Link to="/shop" className="text-xs font-semibold text-[#081B33] hover:text-[#FF5500]">
             Full Catalog →
           </Link>
@@ -454,7 +451,7 @@ export default function Home() {
         {productsLoading ? (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="aspect-square rounded-xl bg-slate-200/70 animate-pulse" />
+              <div key={n} className="aspect-[4/5] rounded-xl bg-slate-200/70 animate-pulse" />
             ))}
           </div>
         ) : (
@@ -466,11 +463,11 @@ export default function Home() {
             </div>
 
             {visibleCount < products.length && (
-              <div ref={loadMoreRef} className="pt-2 flex justify-center">
+              <div ref={loadMoreRef} className="pt-3 flex justify-center">
                 <button
                   type="button"
                   onClick={() => setVisibleCount((prev) => Math.min(products.length, prev + 6))}
-                  className="h-10 px-6 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-[#081B33] hover:bg-slate-50 cursor-pointer"
+                  className="h-10 px-6 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] hover:border-[#081B33] cursor-pointer transition-colors"
                 >
                   {t.loadMore}
                 </button>

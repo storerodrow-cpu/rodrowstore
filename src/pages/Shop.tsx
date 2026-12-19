@@ -39,8 +39,15 @@ export default function Shop() {
   useEffect(() => {
     const qParam = searchParams.get('q') || '';
     const catParam = searchParams.get('category') || 'all';
+    const rawSort = searchParams.get('sort') as SortMode | null;
+    const validSorts: SortMode[] = ['popular', 'newest', 'price-asc', 'price-desc', 'rating'];
+    const sortParam: SortMode = rawSort && validSorts.includes(rawSort) ? rawSort : 'popular';
+    const discParam = searchParams.get('discounted') === 'true';
     setQueryText(qParam);
     setSelectedCategory(catParam);
+    setSortMode(sortParam);
+    setDiscountedOnly(discParam);
+    setPage(1);
   }, [searchParams]);
 
   const brands = useMemo(() => {
@@ -77,7 +84,7 @@ export default function Shop() {
       if (selectedBrand !== 'all' && p.brand !== selectedBrand) return false;
       if (discountedOnly && getDiscountPercent(p) <= 0) return false;
       if (inStockOnly && p.stock <= 0) return false;
-      if (minRating > 0 && (p.ratingAvg ?? 4.8) < minRating) return false;
+      if (minRating > 0 && ((p.ratingCount ?? 0) === 0 || (p.ratingAvg ?? 0) < minRating)) return false;
 
       const price = getEffectivePrice(p);
       if (priceRange === 'under-2000' && price >= 2000) return false;
@@ -88,7 +95,13 @@ export default function Shop() {
 
     if (sortMode === 'price-asc') return [...list].sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
     if (sortMode === 'price-desc') return [...list].sort((a, b) => getEffectivePrice(b) - getEffectivePrice(a));
-    if (sortMode === 'rating') return [...list].sort((a, b) => (b.ratingAvg ?? 4.8) - (a.ratingAvg ?? 4.8));
+    if (sortMode === 'rating') {
+      return [...list].sort((a, b) => {
+        const ra = (a.ratingCount ?? 0) > 0 ? (a.ratingAvg ?? 0) : 0;
+        const rb = (b.ratingCount ?? 0) > 0 ? (b.ratingAvg ?? 0) : 0;
+        return rb - ra;
+      });
+    }
     if (sortMode === 'newest') return [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return [...list].sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0));
   }, [products, categories, queryText, selectedCategory, selectedBrand, priceRange, minRating, discountedOnly, inStockOnly, sortMode]);
@@ -97,14 +110,26 @@ export default function Shop() {
   const safePage = Math.min(page, totalPages);
   const paginated = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  const activeFilterCount =
+    (queryText.trim() ? 1 : 0) +
+    (selectedCategory !== 'all' ? 1 : 0) +
+    (selectedBrand !== 'all' ? 1 : 0) +
+    (priceRange !== 'all' ? 1 : 0) +
+    (minRating > 0 ? 1 : 0) +
+    (discountedOnly ? 1 : 0) +
+    (inStockOnly ? 1 : 0);
+
   const resetFilters = () => {
     setQueryText('');
     setSelectedBrand('all');
+    setSelectedCategory('all');
     setPriceRange('all');
     setMinRating(0);
     setDiscountedOnly(false);
     setInStockOnly(false);
-    handleCategoryChange('all');
+    setSortMode('popular');
+    setPage(1);
+    setSearchParams({}, { replace: true });
   };
 
   return (
@@ -113,9 +138,10 @@ export default function Shop() {
 
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex items-baseline justify-between sm:block">
-          <h1 className="text-lg sm:text-xl font-bold text-[#081B33]">Shop Catalog</h1>
-          <p className="text-xs text-slate-500 tabular-nums">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#081B33]">Shop Catalog</h1>
+          <p className="text-xs text-slate-500 tabular-nums mt-0.5">
             {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
+            {activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'} active` : ''}
           </p>
         </div>
 
@@ -257,21 +283,32 @@ export default function Shop() {
             </label>
           </div>
 
-          <select
-            aria-label="Sort products"
-            value={sortMode}
-            onChange={(e) => {
-              setSortMode(e.target.value as SortMode);
-              setPage(1);
-            }}
-            className="h-8 text-xs font-semibold border border-slate-300 rounded-lg px-2.5 bg-white text-[#081B33]"
-          >
-            <option value="popular">Sort: Popularity</option>
-            <option value="price-asc">Price: Low to High</option>
-            <option value="price-desc">Price: High to Low</option>
-            <option value="rating">Top Rated</option>
-            <option value="newest">Newest Arrivals</option>
-          </select>
+          <div className="flex items-center gap-2">
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="h-8 px-2.5 text-xs font-semibold text-[#FF5500] hover:underline cursor-pointer"
+              >
+                Clear all
+              </button>
+            )}
+            <select
+              aria-label="Sort products"
+              value={sortMode}
+              onChange={(e) => {
+                setSortMode(e.target.value as SortMode);
+                setPage(1);
+              }}
+              className="h-8 text-xs font-semibold border border-slate-300 rounded-lg px-2.5 bg-white text-[#081B33]"
+            >
+              <option value="popular">Sort: Popularity</option>
+              <option value="price-asc">Price: Low to High</option>
+              <option value="price-desc">Price: High to Low</option>
+              <option value="rating">Top Rated</option>
+              <option value="newest">Newest Arrivals</option>
+            </select>
+          </div>
         </div>
 
         {/* Mobile Sort bar */}
@@ -311,8 +348,14 @@ export default function Shop() {
       {/* Product Grid */}
       {isLoading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div key={n} className="aspect-square rounded-xl bg-slate-200/70 animate-pulse" />
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+            <div key={n} className="border border-slate-200 rounded-xl bg-white overflow-hidden">
+              <div className="aspect-square bg-slate-100 animate-pulse" />
+              <div className="p-3 space-y-2">
+                <div className="h-3 w-3/4 bg-slate-100 rounded animate-pulse" />
+                <div className="h-4 w-1/3 bg-slate-100 rounded animate-pulse" />
+              </div>
+            </div>
           ))}
         </div>
       ) : paginated.length === 0 ? (

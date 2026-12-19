@@ -178,25 +178,43 @@ export default function Cart() {
             </div>
 
             {threshold > 0 && selectedItems.length > 0 && (
-              <p className="text-xs text-slate-600">
-                {remainingForFree === 0
-                  ? 'You qualify for free nationwide delivery.'
-                  : `Add ${formatBDT(remainingForFree, bnNumbers)} more to unlock free delivery.`}
-              </p>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-medium">
+                  <span className={remainingForFree === 0 ? 'text-emerald-700 font-semibold' : 'text-slate-600'}>
+                    {remainingForFree === 0
+                      ? 'Free nationwide delivery unlocked!'
+                      : `Add ${formatBDT(remainingForFree, bnNumbers)} for free delivery`}
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-400">
+                    {Math.min(100, Math.round((subtotal / threshold) * 100))}%
+                  </span>
+                </div>
+                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${remainingForFree === 0 ? 'bg-emerald-500' : 'bg-[#FF5500]'}`}
+                    style={{ width: `${Math.min(100, Math.round((subtotal / threshold) * 100))}%` }}
+                  />
+                </div>
+              </div>
             )}
 
-            <Link
-              to="/checkout"
-              aria-disabled={selectedItems.length === 0}
-              className={`w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${
-                selectedItems.length === 0
-                  ? 'bg-slate-200 text-slate-400 pointer-events-none'
-                  : 'bg-[#FF5500] text-white hover:bg-[#E04800]'
-              }`}
-            >
-              <span>Proceed to Checkout</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
+            {selectedItems.length === 0 ? (
+              <button
+                type="button"
+                disabled
+                className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 rounded-lg text-xs sm:text-sm font-semibold bg-slate-200 text-slate-400 cursor-not-allowed"
+              >
+                <span>Select items to checkout</span>
+              </button>
+            ) : (
+              <Link
+                to="/checkout"
+                className="w-full h-11 inline-flex items-center justify-center gap-2 px-4 rounded-lg text-xs sm:text-sm font-semibold transition-colors bg-[#FF5500] text-white hover:bg-[#E04800]"
+              >
+                <span>Proceed to Checkout</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            )}
           </aside>
         </div>
       )}

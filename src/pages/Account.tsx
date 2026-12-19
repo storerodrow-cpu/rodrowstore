@@ -69,6 +69,15 @@ export default function Account() {
   // Verification banner state
   const [resendingVerify, setResendingVerify] = useState(false);
   const [reloadingVerify, setReloadingVerify] = useState(false);
+  const [verifyCooldown, setVerifyCooldown] = useState(0);
+
+  useEffect(() => {
+    if (verifyCooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setVerifyCooldown((c) => Math.max(0, c - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [verifyCooldown]);
 
   // Profile form state
   const [name, setName] = useState('');
@@ -123,9 +132,11 @@ export default function Account() {
   const referralCode = profile?.referralCode || (user ? `RDR${user.uid.slice(0, 5).toUpperCase()}` : 'RDRVIP');
 
   const handleResendVerification = async () => {
+    if (verifyCooldown > 0) return;
     setResendingVerify(true);
     try {
       await resendVerificationEmail();
+      setVerifyCooldown(60);
       pushToast(`Verification email sent to ${user?.email}`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to resend email.', 'error');
@@ -310,13 +321,17 @@ export default function Account() {
 
   const handleDeleteAddress = async (id: string) => {
     if (!user) return;
-    const next = savedAddresses.filter((a) => a.id !== id);
-    await updateDoc(doc(db, 'users', user.uid), {
-      savedAddresses: next,
-      updatedAt: serverTimestamp(),
-    });
-    await refreshProfile();
-    pushToast('Address removed', 'info');
+    try {
+      const next = savedAddresses.filter((a) => a.id !== id);
+      await updateDoc(doc(db, 'users', user.uid), {
+        savedAddresses: next,
+        updatedAt: serverTimestamp(),
+      });
+      await refreshProfile();
+      pushToast('Address removed', 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not remove address.', 'error');
+    }
   };
 
   const handleMarkRead = async (notifId: string) => {
@@ -397,11 +412,11 @@ export default function Account() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={resendingVerify}
+              disabled={resendingVerify || verifyCooldown > 0}
               onClick={() => void handleResendVerification()}
-              className="h-9 px-3 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              className="h-9 px-3 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
             >
-              {resendingVerify ? 'Sending...' : 'Resend Email'}
+              {resendingVerify ? 'Sending...' : verifyCooldown > 0 ? `Resend (${verifyCooldown}s)` : 'Resend Email'}
             </button>
             <button
               type="button"
@@ -416,8 +431,8 @@ export default function Account() {
         </div>
       )}
 
-      {/* Scrollable Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+      {/* Clean Underline Tabs */}
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto no-scrollbar">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -426,21 +441,17 @@ export default function Account() {
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              className={`shrink-0 inline-flex items-center gap-1.5 h-11 px-3.5 text-xs sm:text-[13px] font-semibold border-b-2 transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#081B33] text-white border-[#081B33]'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                  ? 'text-[#081B33] border-[#FF5500]'
+                  : 'text-slate-500 border-transparent hover:text-[#081B33]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#FF5500]' : 'text-slate-400'}`} />
               <span>{tab.label}</span>
               {typeof tab.badge === 'number' && tab.badge > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
-                    active ? 'bg-[#FF5500] text-white' : 'bg-slate-100 text-[#081B33]'
-                  }`}
-                >
-                  {tab.badge}
+                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                  ({tab.badge})
                 </span>
               )}
             </button>
