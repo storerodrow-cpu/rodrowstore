@@ -2,16 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  BadgeCheck,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
-  Flame,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
-  TicketPercent,
   Truck,
-  Undo2,
 } from 'lucide-react';
 import { useCategories, useProducts } from '../hooks/useCatalog';
 import { useStoreSettings } from '../hooks/useSettings';
@@ -24,6 +22,9 @@ import { FallbackImage } from '../components/FallbackImage';
 import { SeoHead } from '../components/SeoHead';
 import { formatBDT, formatNumberLocale } from '../lib/format';
 
+const EDITORIAL_HERO_IMG = '/src/assets/images/hero_editorial_campaign_1797678643476.jpg';
+const LOOKBOOK_IMG = '/src/assets/images/lookbook_daily_carry_1797678644795.jpg';
+
 function useCountdown(targetIso: string | undefined) {
   const [remaining, setRemaining] = useState(() => {
     const ms = targetIso ? Math.max(0, Date.parse(targetIso) - Date.now()) : 3600 * 1000 * 8;
@@ -32,7 +33,7 @@ function useCountdown(targetIso: string | undefined) {
 
   useEffect(() => {
     const tick = () => {
-      const ms = targetIso ? Math.max(0, Date.parse(targetIso) - Date.now()) : 0;
+      const ms = targetIso ? Math.max(0, Date.parse(targetIso) - Date.now()) : 3600 * 1000 * 8;
       setRemaining(Number.isNaN(ms) ? 0 : ms);
     };
     tick();
@@ -64,417 +65,434 @@ export default function Home() {
     if (heroBanners.length > 0) {
       return heroBanners.map((b) => ({
         id: b.id,
-        badge: 'Official Collection',
+        badge: 'Season Drop · Dhaka',
         title: b.title,
         subtitle: b.subtitle,
-        ctaText: 'Shop Now',
+        ctaText: 'Explore Collection',
         image: b.image,
         link: b.link,
       }));
     }
     const configured = settings?.heroSlides?.filter((s) => s.active);
-    if (configured && configured.length > 0) return configured;
+    if (configured && configured.length > 0) {
+      return configured.map((s) => ({
+        ...s,
+        image:
+          s.image && s.image.includes('hero_rodrow_flagship')
+            ? EDITORIAL_HERO_IMG
+            : s.image || EDITORIAL_HERO_IMG,
+      }));
+    }
     return [
       {
         id: 'default',
-        badge: 'Everyday Essentials · Bangladesh',
-        title: settings?.heroTitle || 'Built for everyday speed and clean utility.',
+        badge: 'Everyday Utility · Bangladesh',
+        title: settings?.heroTitle || 'Engineered for everyday motion.',
         subtitle:
           settings?.heroSubtitle ||
-          'Curated smart wearables, audio gear, minimalist carry, and breathable essentials delivered across 64 districts.',
+          'Curated smart wearables, active noise-cancelling audio, commuter packs, and breathable linen—shipped nationwide.',
         ctaText: settings?.heroCtaText || 'Shop Collection',
-        image: settings?.heroImage || '/src/assets/images/hero_rodrow_flagship_1797511596464.jpg',
+        image: EDITORIAL_HERO_IMG,
         link: '/shop',
       },
     ];
   }, [banners, settings]);
 
   const [slideIndex, setSlideIndex] = useState(0);
+  const [activeCategorySlug, setActiveCategorySlug] = useState<string>('all');
   const touchStartX = useRef<number | null>(null);
 
   useEffect(() => {
     if (slides.length <= 1) return;
     const timer = setInterval(() => {
       setSlideIndex((prev) => (prev + 1) % slides.length);
-    }, 5500);
+    }, 6500);
     return () => clearInterval(timer);
   }, [slides.length]);
 
   const activeSlide = slides[slideIndex % slides.length] || slides[0];
   const countdown = useCountdown(settings?.flashSaleEndTime || flashSales[0]?.endsAt);
 
-  const flashSaleProducts = useMemo(() => {
+  const featuredProducts = useMemo(() => {
+    if (activeCategorySlug === 'all') return products.slice(0, 8);
+    const cat = categories.find((c) => c.slug === activeCategorySlug);
+    if (!cat) return products.slice(0, 8);
+    return products
+      .filter((p) => p.categoryId === cat.id || p.categoryName === cat.name)
+      .slice(0, 8);
+  }, [products, categories, activeCategorySlug]);
+
+  const dropProducts = useMemo(() => {
     const items = flashSales
       .map((fs) => {
         const product = products.find((p) => p.id === fs.productId);
         if (!product) return null;
-        const pct = fs.stockLimit > 0 ? Math.round((fs.soldCount / fs.stockLimit) * 100) : 70;
-        return { product, flashPrice: fs.salePrice, soldPct: Math.min(98, Math.max(15, pct)) };
+        const pct = fs.stockLimit > 0 ? Math.round((fs.soldCount / fs.stockLimit) * 100) : 72;
+        return { product, flashPrice: fs.salePrice, soldPct: Math.min(98, Math.max(18, pct)) };
       })
       .filter((x): x is { product: (typeof products)[number]; flashPrice: number; soldPct: number } => Boolean(x));
 
-    if (items.length > 0) return items;
-    return products.slice(0, 4).map((p, idx) => ({
+    if (items.length > 0) return items.slice(0, 3);
+    return products.slice(0, 3).map((p, idx) => ({
       product: p,
       flashPrice: p.salePrice || p.price,
-      soldPct: 68 + idx * 7,
+      soldPct: 68 + idx * 9,
     }));
   }, [flashSales, products]);
 
-  const trendingProducts = useMemo(() => {
-    return [...products].sort((a, b) => (b.soldCount || 0) - (a.soldCount || 0)).slice(0, 8);
-  }, [products]);
+  const spotlightCoupon = coupons[0];
 
-  const [visibleCount, setVisibleCount] = useState(8);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = loadMoreRef.current;
-    if (!el || visibleCount >= products.length) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount((prev) => Math.min(products.length, prev + 4));
-        }
-      },
-      { rootMargin: '160px' },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [visibleCount, products.length]);
-
-  const justForYouProducts = products.slice(0, visibleCount);
+  const categoryIndexRows = useMemo(() => {
+    if (categories.length > 0) return categories.slice(0, 4);
+    return [
+      { id: 'smart-tech', slug: 'smart-tech', name: 'Smart Tech', nameBn: 'স্মার্ট টেক', image: '' },
+      { id: 'audio-gear', slug: 'audio-gear', name: 'Audio Gear', nameBn: 'অডিও গিয়ার', image: '' },
+      { id: 'carry-bags', slug: 'carry-bags', name: 'Carry & Bags', nameBn: 'ব্যাগ ও ক্যারি', image: '' },
+      { id: 'apparel', slug: 'apparel', name: 'Apparel & Footwear', nameBn: 'পোশাক ও জুতা', image: '' },
+    ];
+  }, [categories]);
 
   return (
-    <div className="space-y-8 sm:space-y-12 pb-12">
+    <div className="bg-white">
       <SeoHead
         title="RODROW – Everyday Tech & Apparel Store Bangladesh"
         description="Shop curated smart tech, audio gear, bags, and apparel across all 64 districts of Bangladesh with bKash, Nagad, Rocket, Upay & Cash on Delivery."
         canonicalPath="/"
       />
 
-      {/* Hero Editorial Split */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6">
-        <div
-          className="relative rounded-2xl overflow-hidden bg-[#081B33] text-white"
-          onTouchStart={(e) => {
-            touchStartX.current = e.touches[0]?.clientX ?? null;
-          }}
-          onTouchEnd={(e) => {
-            if (touchStartX.current === null) return;
-            const diff = e.changedTouches[0]?.clientX - touchStartX.current;
-            if (diff > 40) setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
-            if (diff < -40) setSlideIndex((i) => (i + 1) % slides.length);
-            touchStartX.current = null;
-          }}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-            <div className="order-1 lg:order-2 lg:col-span-6 aspect-[16/10] lg:aspect-auto lg:min-h-[380px] w-full overflow-hidden">
-              <FallbackImage
-                src={activeSlide.image}
-                alt={activeSlide.title}
-                loading="eager"
-                className="w-full h-full object-cover"
-              />
-            </div>
+      {/* 1. FULL-BLEED EDITORIAL CAMPAIGN HERO */}
+      <section
+        className="relative w-full min-h-[540px] sm:min-h-[620px] lg:min-h-[72vh] max-h-[820px] bg-[#0B0F17] text-white overflow-hidden flex flex-col justify-between"
+        onTouchStart={(e) => {
+          touchStartX.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          if (touchStartX.current === null) return;
+          const diff = e.changedTouches[0]?.clientX - touchStartX.current;
+          if (diff > 40) setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+          if (diff < -40) setSlideIndex((i) => (i + 1) % slides.length);
+          touchStartX.current = null;
+        }}
+      >
+        {/* Background campaign photograph */}
+        <FallbackImage
+          src={activeSlide.image}
+          alt={activeSlide.title}
+          loading="eager"
+          className="absolute inset-0 w-full h-full object-cover object-right"
+        />
 
-            <div className="order-2 lg:order-1 lg:col-span-6 p-6 sm:p-10 lg:p-12 flex flex-col justify-center space-y-4">
-              {activeSlide.badge && (
-                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#FF8A00]">
-                  {activeSlide.badge}
-                </p>
-              )}
-              <h1 className="text-2xl sm:text-4xl font-extrabold leading-[1.12] tracking-tight text-balance">
-                {activeSlide.title}
-              </h1>
-              <p className="text-[13px] sm:text-sm text-slate-300 leading-relaxed max-w-md">
-                {activeSlide.subtitle}
+        {/* Architectural directional scrim */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#0B0F17]/95 via-[#0B0F17]/72 to-[#0B0F17]/15"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-[#0B0F17]/80 to-transparent"
+        />
+
+        {/* Main Hero Copy */}
+        <div className="relative z-10 w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 pt-16 sm:pt-24 lg:pt-28 pb-12 my-auto">
+          <div className="max-w-2xl space-y-5 sm:space-y-6">
+            {activeSlide.badge && (
+              <p className="text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em] text-[#FF7A00]">
+                {activeSlide.badge}
               </p>
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Link
-                  to={activeSlide.link || '/shop'}
-                  className="inline-flex items-center gap-2 h-11 px-6 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] transition-colors whitespace-nowrap shrink-0"
-                >
-                  <span>{activeSlide.ctaText || 'Shop Now'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-                <Link
-                  to="/track"
-                  className="inline-flex items-center h-11 px-5 rounded-lg border border-white/25 text-white text-xs sm:text-sm font-medium hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
-                >
-                  {t.trackOrder}
-                </Link>
-              </div>
+            )}
+            <h1 className="font-display font-extrabold text-[clamp(2.5rem,5.4vw,4.75rem)] leading-[0.98] tracking-[-0.03em] text-white">
+              {activeSlide.title}
+            </h1>
+            <p className="text-sm sm:text-base text-white/75 leading-relaxed max-w-lg">
+              {activeSlide.subtitle}
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3.5 pt-2">
+              <Link
+                to={activeSlide.link || '/shop'}
+                className="inline-flex items-center gap-2.5 h-12 px-7 bg-[#FF4500] text-white text-xs font-bold uppercase tracking-[0.14em] hover:bg-[#DC3B00] transition-colors whitespace-nowrap shrink-0"
+              >
+                <span>{activeSlide.ctaText || 'Shop Collection'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+              <Link
+                to="/track"
+                className="inline-flex items-center h-12 px-6 border border-white/30 text-white text-xs font-semibold uppercase tracking-[0.12em] hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+              >
+                {t.trackOrder}
+              </Link>
             </div>
           </div>
+        </div>
 
-          {slides.length > 1 && (
-            <>
-              <div className="hidden sm:flex items-center gap-1.5 absolute bottom-4 right-4 z-10">
+        {/* Bottom Hairline Promise Bar + Slide Controls */}
+        <div className="relative z-10 border-t border-white/15 bg-[#0B0F17]/55 backdrop-blur-sm">
+          <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-3.5 flex items-center justify-between gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-2 flex-1 text-[11.5px] text-white/80">
+              <div className="flex items-center gap-2">
+                <Truck className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
+                <span className="truncate">
+                  Dhaka {formatBDT(settings?.dhakaDeliveryCharge ?? 60, bnNumbers)} · Nationwide {formatBDT(settings?.outsideDhakaDeliveryCharge ?? 120, bnNumbers)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
+                <span className="truncate">bKash, Nagad, Upay &amp; COD</span>
+              </div>
+              <div className="hidden lg:flex items-center gap-2">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
+                <span className="truncate">Quality Checked Before Dispatch</span>
+              </div>
+              <div className="hidden lg:flex items-center gap-2">
+                <RotateCcw className="w-3.5 h-3.5 text-[#FF7A00] shrink-0" />
+                <span className="truncate">7-Day Simple Exchange</span>
+              </div>
+            </div>
+
+            {slides.length > 1 && (
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
                   aria-label="Previous slide"
-                  className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-xs text-white flex items-center justify-center hover:bg-black/75 cursor-pointer"
+                  className="w-8 h-8 border border-white/25 text-white flex items-center justify-center hover:bg-white/15 cursor-pointer"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
+                <span className="text-[11px] font-mono tabular-nums text-white/75 px-1">
+                  {slideIndex + 1}/{slides.length}
+                </span>
                 <button
                   type="button"
                   onClick={() => setSlideIndex((i) => (i + 1) % slides.length)}
                   aria-label="Next slide"
-                  className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-xs text-white flex items-center justify-center hover:bg-black/75 cursor-pointer"
+                  className="w-8 h-8 border border-white/25 text-white flex items-center justify-center hover:bg-white/15 cursor-pointer"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-              <div className="flex items-center justify-center gap-1.5 pb-3 lg:pb-0 lg:absolute lg:bottom-5 lg:left-12">
-                {slides.map((s, idx) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSlideIndex(idx)}
-                    aria-label={`Slide ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === slideIndex ? 'w-6 bg-[#FF5500]' : 'w-1.5 bg-white/35'
-                    }`}
-                  />
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* Quiet hairline trust strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-4 border-b border-slate-200 mt-1 text-xs">
-          <div className="flex items-center gap-2.5">
-            <Truck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="font-medium text-[#081B33] truncate">
-              Dhaka {formatBDT(settings?.dhakaDeliveryCharge ?? 60, bnNumbers)} · Nationwide {formatBDT(settings?.outsideDhakaDeliveryCharge ?? 120, bnNumbers)}
-            </span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <Smartphone className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="font-medium text-[#081B33] truncate">bKash, Nagad, Upay &amp; COD</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="font-medium text-[#081B33] truncate">Authentic Warranty</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <Undo2 className="w-4 h-4 text-[#FF5500] shrink-0" />
-            <span className="font-medium text-[#081B33] truncate">7-Day Easy Exchange</span>
+            )}
           </div>
         </div>
       </section>
 
-      {/* Categories Strip */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.categories}</h2>
-          <Link to="/shop" className="text-xs font-semibold text-[#FF5500] hover:underline">
-            {t.browseAll}
-          </Link>
-        </div>
+      {/* 2. SELECTED ESSENTIALS — WIDE GALLERY GRID */}
+      <section className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-16 sm:py-24 space-y-10">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-[#E8E5DF] pb-6">
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF4500]">
+              Curated Catalog
+            </p>
+            <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.025em] text-[#0B0F17]">
+              Selected Essentials
+            </h2>
+          </div>
 
-        <div className="flex items-center gap-4 sm:gap-6 overflow-x-auto no-scrollbar pb-1">
-          {categories.map((cat) => (
-            <Link
-              key={cat.id}
-              to={`/shop?category=${cat.slug}`}
-              className="group shrink-0 flex flex-col items-center gap-2 w-[76px] sm:w-[88px] text-center"
+          <div className="flex items-center gap-5 overflow-x-auto no-scrollbar pb-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveCategorySlug('all')}
+              className={`text-[12px] font-semibold uppercase tracking-[0.1em] pb-1.5 border-b-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeCategorySlug === 'all'
+                  ? 'border-[#FF4500] text-[#0B0F17]'
+                  : 'border-transparent text-[#0B0F17]/50 hover:text-[#0B0F17]'
+              }`}
             >
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden border border-slate-200 bg-white group-hover:border-[#081B33] transition-colors">
-                <FallbackImage src={cat.image} alt={cat.name} className="w-full h-full object-cover" />
-              </div>
-              <span className="text-[11.5px] font-medium text-[#081B33] group-hover:text-[#FF5500] line-clamp-1 transition-colors">
+              All
+            </button>
+            {categories.slice(0, 5).map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategorySlug(cat.slug)}
+                className={`text-[12px] font-semibold uppercase tracking-[0.1em] pb-1.5 border-b-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  activeCategorySlug === cat.slug
+                    ? 'border-[#FF4500] text-[#0B0F17]'
+                    : 'border-transparent text-[#0B0F17]/50 hover:text-[#0B0F17]'
+                }`}
+              >
                 {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
-              </span>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* Flash Sale Section */}
-      {settings?.flashSaleActive !== false && flashSaleProducts.length > 0 && (
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="inline-flex items-center gap-1.5 text-base sm:text-lg font-bold text-[#081B33] tracking-tight">
-                <Flame className="w-4 h-4 text-[#FF5500] fill-[#FF5500]" />
-                <span>{t.flashSale}</span>
-              </h2>
-              <div className="inline-flex items-center gap-1 text-xs font-mono font-bold tabular-nums text-[#081B33]">
-                <span className="text-[11px] font-sans font-medium text-slate-500 mr-1">Ends in</span>
-                <span className="px-2 py-0.5 rounded bg-[#081B33] text-white">
-                  {formatNumberLocale(Number(countdown.hours), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                </span>
-                <span>:</span>
-                <span className="px-2 py-0.5 rounded bg-[#081B33] text-white">
-                  {formatNumberLocale(Number(countdown.mins), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                </span>
-                <span>:</span>
-                <span className="px-2 py-0.5 rounded bg-[#FF5500] text-white">
-                  {formatNumberLocale(Number(countdown.secs), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
-                </span>
-              </div>
-            </div>
-
-            <Link to="/shop?discounted=true" className="text-xs font-semibold text-[#FF5500] hover:underline">
-              Shop All Deals →
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-            {flashSaleProducts.slice(0, 4).map(({ product, flashPrice, soldPct }) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                flashPrice={flashPrice}
-                flashSoldPercent={soldPct}
-              />
+              </button>
             ))}
           </div>
-        </section>
-      )}
+        </div>
 
-      {/* Vouchers Strip */}
-      {coupons.length > 0 && (
-        <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3">
-          <div className="flex items-center gap-1.5 text-sm font-bold text-[#081B33]">
-            <TicketPercent className="w-4 h-4 text-[#FF5500]" />
-            <h2>Collect Vouchers</h2>
+        {productsLoading ? (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5 sm:gap-8">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="space-y-3">
+                <div className="aspect-[4/5] bg-[#F5F4F0] animate-pulse" />
+                <div className="h-3 w-1/3 bg-[#F5F4F0] animate-pulse" />
+                <div className="h-4 w-3/4 bg-[#F5F4F0] animate-pulse" />
+              </div>
+            ))}
           </div>
+        ) : featuredProducts.length === 0 ? (
+          <div className="py-12 text-center space-y-3">
+            <p className="text-sm text-[#0B0F17]/60">No items listed in this category yet.</p>
+            <button
+              type="button"
+              onClick={() => setActiveCategorySlug('all')}
+              className="text-xs font-bold uppercase tracking-[0.12em] text-[#FF4500] underline cursor-pointer"
+            >
+              Show All Products
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-10 sm:gap-x-6 lg:gap-x-8">
+            {featuredProducts.map((product) => (
+              <ProductCard key={product.id} product={product} />
+            ))}
+          </div>
+        )}
 
-          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
-            {coupons.map((coupon) => {
-              const collected = collectedCoupons.includes(coupon.code);
-              return (
-                <div
-                  key={coupon.code}
-                  className="shrink-0 w-72 bg-white border border-slate-200 rounded-xl p-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-bold font-mono text-[#081B33]">{coupon.code}</p>
-                    <p className="text-[12px] font-semibold text-[#FF5500] truncate">
-                      {coupon.type === 'percent' ? `${coupon.value}% off` : `${formatBDT(coupon.value, bnNumbers)} off`}
+        <div className="pt-2 flex justify-center sm:justify-end">
+          <Link
+            to={activeCategorySlug === 'all' ? '/shop' : `/shop?category=${activeCategorySlug}`}
+            className="inline-flex items-center gap-2.5 h-12 px-7 border border-[#0B0F17] text-[#0B0F17] text-xs font-bold uppercase tracking-[0.14em] hover:bg-[#0B0F17] hover:text-white transition-colors"
+          >
+            <span>View Full Catalog ({products.length})</span>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+      </section>
+
+      {/* 3. HIGH-CONTRAST OBSIDIAN DROP BAND */}
+      {settings?.flashSaleActive !== false && dropProducts.length > 0 && (
+        <section className="w-full bg-[#0B0F17] text-white py-16 sm:py-24">
+          <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+            <div className="lg:col-span-4 space-y-6 lg:sticky lg:top-28">
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF7A00]">
+                Limited Drop
+              </p>
+              <h2 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.025em] leading-[1.02]">
+                {t.flashSale}
+              </h2>
+              <p className="text-sm text-white/65 leading-relaxed max-w-sm">
+                Short-run pricing on our highest-demand essentials. Once stock hits zero, prices return to retail.
+              </p>
+
+              {/* Giant architectural countdown */}
+              <div className="flex items-baseline gap-3 pt-2 font-display tabular-nums">
+                <div>
+                  <span className="text-4xl sm:text-5xl font-bold tracking-tight">
+                    {formatNumberLocale(Number(countdown.hours), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
+                  </span>
+                  <span className="block text-[10px] uppercase tracking-[0.16em] text-white/45 mt-1">Hours</span>
+                </div>
+                <span className="text-3xl text-[#FF4500] font-bold">:</span>
+                <div>
+                  <span className="text-4xl sm:text-5xl font-bold tracking-tight">
+                    {formatNumberLocale(Number(countdown.mins), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
+                  </span>
+                  <span className="block text-[10px] uppercase tracking-[0.16em] text-white/45 mt-1">Mins</span>
+                </div>
+                <span className="text-3xl text-[#FF4500] font-bold">:</span>
+                <div>
+                  <span className="text-4xl sm:text-5xl font-bold tracking-tight text-[#FF7A00]">
+                    {formatNumberLocale(Number(countdown.secs), bnNumbers).padStart(2, bnNumbers ? '০' : '0')}
+                  </span>
+                  <span className="block text-[10px] uppercase tracking-[0.16em] text-white/45 mt-1">Secs</span>
+                </div>
+              </div>
+
+              {spotlightCoupon && (
+                <div className="pt-5 border-t border-white/15 flex items-center justify-between gap-4 max-w-sm">
+                  <div>
+                    <p className="text-[10.5px] uppercase tracking-[0.14em] text-white/50">Extra Voucher</p>
+                    <p className="font-mono text-sm font-bold text-white mt-0.5">
+                      {spotlightCoupon.code}{' '}
+                      <span className="text-[#FF7A00] font-sans font-semibold text-xs">
+                        ·{' '}
+                        {spotlightCoupon.type === 'percent'
+                          ? `${spotlightCoupon.value}% off`
+                          : `${formatBDT(spotlightCoupon.value, bnNumbers)} off`}
+                      </span>
                     </p>
-                    <p className="text-[11px] text-slate-500">Min. spend {formatBDT(coupon.minOrder, bnNumbers)}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      collectCoupon(coupon.code);
-                      pushToast(`Voucher ${coupon.code} saved for checkout`, 'success');
+                      collectCoupon(spotlightCoupon.code);
+                      pushToast(`Voucher ${spotlightCoupon.code} saved for checkout`, 'success');
                     }}
-                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors ${
-                      collected
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                        : 'bg-[#081B33] text-white hover:bg-[#FF5500]'
-                    }`}
+                    className="h-9 px-4 text-[11px] font-bold uppercase tracking-[0.1em] border border-white/30 hover:bg-[#FF4500] hover:border-[#FF4500] transition-colors inline-flex items-center gap-1.5 cursor-pointer shrink-0"
                   >
-                    {collected && <Check className="w-3 h-3" />}
-                    <span>{collected ? t.collected : t.collectVoucher}</span>
+                    {collectedCoupons.includes(spotlightCoupon.code) && <Check className="w-3 h-3" />}
+                    <span>{collectedCoupons.includes(spotlightCoupon.code) ? 'Saved' : 'Claim'}</span>
                   </button>
                 </div>
-              );
-            })}
+              )}
+
+              <Link
+                to="/shop?discounted=true"
+                className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-white hover:text-[#FF7A00] pt-2 transition-colors"
+              >
+                <span>Shop All Markdowns</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-6">
+              {dropProducts.map(({ product, flashPrice, soldPct }) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  flashPrice={flashPrice}
+                  flashSoldPercent={soldPct}
+                  dark
+                />
+              ))}
+            </div>
           </div>
         </section>
       )}
 
-      {/* Daily Deals / Trending Carousel */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.dailyDeals}</h2>
-          <Link to="/shop?sort=popular" className="text-xs font-semibold text-[#FF5500] hover:underline">
-            View All →
-          </Link>
-        </div>
+      {/* 4. SUNLIT ARCHITECTURAL LOOKBOOK & LINE INDEX */}
+      <section className="w-full bg-[#F5F4F0] border-t border-[#E8E5DF]">
+        <div className="w-full max-w-[1440px] mx-auto grid grid-cols-1 lg:grid-cols-12 items-stretch">
+          <div className="lg:col-span-7 aspect-[16/10] lg:aspect-auto lg:min-h-[540px] overflow-hidden bg-[#E8E5DF]">
+            <FallbackImage
+              src={LOOKBOOK_IMG}
+              alt="RODROW curated daily carry, linen apparel, and knit footwear"
+              className="w-full h-full object-cover"
+            />
+          </div>
 
-        <div className="flex gap-3 sm:gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-1">
-          {trendingProducts.map((product) => (
-            <div key={product.id} className="shrink-0 w-[172px] sm:w-[230px] snap-start">
-              <ProductCard product={product} />
+          <div className="lg:col-span-5 px-6 sm:px-10 lg:px-14 py-14 lg:py-20 flex flex-col justify-between gap-10">
+            <div className="space-y-4">
+              <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF4500]">
+                The RODROW Edit
+              </p>
+              <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-[-0.025em] leading-[1.08] text-[#0B0F17]">
+                Clean gear for commutes, focus, and daily wear.
+              </h2>
+              <p className="text-sm text-[#0B0F17]/65 leading-relaxed max-w-md">
+                Every product is hand-checked at our Dhaka desk before dispatch—no clutter, no counterfeit listings, straightforward 7-day exchanges.
+              </p>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Brand Showcase */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-3.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <BadgeCheck className="w-4 h-4 text-[#FF5500]" />
-            <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.mallTitle}</h2>
-          </div>
-          <Link to="/shop" className="text-xs font-semibold text-[#FF5500] hover:underline">
-            Browse Lines
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-          {[
-            { brand: 'RODROW Tech', cat: 'smart-tech', img: '/src/assets/images/product_smartwatch_pro_1797511595020.jpg', sub: 'Wearables & Kits' },
-            { brand: 'RODROW Audio', cat: 'audio-gear', img: '/src/assets/images/product_earbuds_anc_1797511595438.jpg', sub: 'ANC Sound' },
-            { brand: 'RODROW Carry', cat: 'carry-bags', img: '/src/assets/images/product_leather_backpack_1797511595364.jpg', sub: 'Commuter Packs' },
-            { brand: 'RODROW Active', cat: 'footwear', img: '/src/assets/images/product_running_sneakers_1797511596085.jpg', sub: 'Footwear & Linen' },
-          ].map((b) => (
-            <Link
-              key={b.brand}
-              to={`/shop?category=${b.cat}`}
-              className="group bg-white border border-slate-200 rounded-xl p-3 flex items-center gap-3 hover:border-[#081B33] transition-colors"
-            >
-              <div className="w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0">
-                <FallbackImage src={b.img} alt={b.brand} className="w-full h-full object-cover" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs sm:text-[13px] font-bold text-[#081B33] group-hover:text-[#FF5500] truncate transition-colors">
-                  {b.brand}
-                </p>
-                <p className="text-[11px] text-slate-500 truncate">{b.sub}</p>
-              </div>
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* Just For You Grid */}
-      <section className="max-w-6xl mx-auto px-4 sm:px-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-          <h2 className="text-base sm:text-lg font-bold text-[#081B33] tracking-tight">{t.justForYou}</h2>
-          <Link to="/shop" className="text-xs font-semibold text-[#081B33] hover:text-[#FF5500]">
-            Full Catalog →
-          </Link>
-        </div>
-
-        {productsLoading ? (
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-            {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="aspect-[4/5] rounded-xl bg-slate-200/70 animate-pulse" />
-            ))}
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-              {justForYouProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
+            <div className="divide-y divide-[#D9D5CD] border-t border-b border-[#D9D5CD]">
+              {categoryIndexRows.map((cat, idx) => (
+                <Link
+                  key={cat.id}
+                  to={`/shop?category=${cat.slug}`}
+                  className="group flex items-center justify-between py-4 text-[#0B0F17] hover:text-[#FF4500] transition-colors"
+                >
+                  <div className="flex items-baseline gap-4">
+                    <span className="font-mono text-xs text-[#0B0F17]/40 tabular-nums">
+                      0{idx + 1}
+                    </span>
+                    <span className="font-display text-lg font-semibold tracking-tight">
+                      {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
+                    </span>
+                  </div>
+                  <ArrowUpRight className="w-4 h-4 text-[#0B0F17]/40 group-hover:text-[#FF4500] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                </Link>
               ))}
             </div>
-
-            {visibleCount < products.length && (
-              <div ref={loadMoreRef} className="pt-3 flex justify-center">
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount((prev) => Math.min(products.length, prev + 6))}
-                  className="h-10 px-6 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] hover:border-[#081B33] cursor-pointer transition-colors"
-                >
-                  {t.loadMore}
-                </button>
-              </div>
-            )}
-          </>
-        )}
+          </div>
+        </div>
       </section>
     </div>
   );

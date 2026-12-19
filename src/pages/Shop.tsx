@@ -58,6 +58,8 @@ export default function Shop() {
     return Array.from(set);
   }, [products]);
 
+  const activeCategoryObj = categories.find((c) => c.slug === selectedCategory);
+
   const handleCategoryChange = (slug: string) => {
     setSelectedCategory(slug);
     setPage(1);
@@ -69,16 +71,20 @@ export default function Shop() {
 
   const filtered = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    const activeCat = categories.find((c) => c.slug === selectedCategory);
 
     const list = products.filter((p) => {
       if (q) {
-        const matchEn = p.name.toLowerCase().includes(q) || p.categoryName.toLowerCase().includes(q) || (p.brand?.toLowerCase().includes(q) ?? false);
+        const matchEn =
+          p.name.toLowerCase().includes(q) ||
+          p.categoryName.toLowerCase().includes(q) ||
+          (p.brand?.toLowerCase().includes(q) ?? false);
         const matchBn = p.nameBn?.toLowerCase().includes(q) ?? false;
         if (!matchEn && !matchBn) return false;
       }
       if (selectedCategory !== 'all') {
-        const matchesSlug = activeCat ? p.categoryId === activeCat.id || p.categoryName === activeCat.name : true;
+        const matchesSlug = activeCategoryObj
+          ? p.categoryId === activeCategoryObj.id || p.categoryName === activeCategoryObj.name
+          : true;
         if (!matchesSlug) return false;
       }
       if (selectedBrand !== 'all' && p.brand !== selectedBrand) return false;
@@ -104,7 +110,18 @@ export default function Shop() {
     }
     if (sortMode === 'newest') return [...list].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return [...list].sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0));
-  }, [products, categories, queryText, selectedCategory, selectedBrand, priceRange, minRating, discountedOnly, inStockOnly, sortMode]);
+  }, [
+    products,
+    activeCategoryObj,
+    queryText,
+    selectedCategory,
+    selectedBrand,
+    priceRange,
+    minRating,
+    discountedOnly,
+    inStockOnly,
+    sortMode,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -133,117 +150,179 @@ export default function Shop() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4">
+    <div className="bg-white">
       <SeoHead title="Shop All Products – RODROW Bangladesh" canonicalPath="/shop" />
 
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex items-baseline justify-between sm:block">
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#081B33]">Shop Catalog</h1>
-          <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-            {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
-            {activeFilterCount > 0 ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'} active` : ''}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <div className="relative flex-1 sm:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="search"
-              value={queryText}
-              onChange={(e) => {
-                setQueryText(e.target.value);
-                setPage(1);
-              }}
-              onBlur={() => {
-                if (queryText.trim()) addRecentSearch(queryText.trim());
-              }}
-              placeholder={t.searchPlaceholder}
-              aria-label="Filter products by keyword"
-              className="w-full h-9 pl-8 pr-8 text-xs border border-slate-300 rounded-lg bg-white text-[#081B33] focus:outline-none focus:border-[#FF5500]"
-            />
-            {queryText && (
-              <button
-                type="button"
-                onClick={() => setQueryText('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#081B33] cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+      {/* Warm Chalk Editorial Header Band */}
+      <section className="w-full bg-[#F5F4F0] border-b border-[#E8E5DF]">
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-10 sm:py-14 flex flex-col md:flex-row md:items-end justify-between gap-6">
+          <div className="space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#FF4500]">
+              RODROW Storefront
+            </p>
+            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-[-0.025em] text-[#0B0F17]">
+              {activeCategoryObj
+                ? language === 'bn' && activeCategoryObj.nameBn
+                  ? activeCategoryObj.nameBn
+                  : activeCategoryObj.name
+                : 'All Products'}
+            </h1>
+            <p className="text-xs sm:text-sm text-[#0B0F17]/55 tabular-nums">
+              Showing {filtered.length} {filtered.length === 1 ? 'item' : 'items'}
+              {activeFilterCount > 0
+                ? ` · ${activeFilterCount} filter${activeFilterCount === 1 ? '' : 's'} active`
+                : ''}
+            </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setFilterSheetOpen(true)}
-            className="sm:hidden h-9 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span>Filters</span>
-          </button>
-        </div>
-      </div>
+          <div className="flex items-center gap-3 w-full md:w-auto">
+            <div className="relative flex-1 md:w-80 border-b border-[#0B0F17]/30 focus-within:border-[#0B0F17]">
+              <Search className="w-4 h-4 text-[#0B0F17]/45 absolute left-0 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={queryText}
+                onChange={(e) => {
+                  setQueryText(e.target.value);
+                  setPage(1);
+                }}
+                onBlur={() => {
+                  if (queryText.trim()) addRecentSearch(queryText.trim());
+                }}
+                placeholder={t.searchPlaceholder}
+                aria-label="Filter products by keyword"
+                className="w-full h-10 pl-7 pr-7 text-sm bg-transparent text-[#0B0F17] placeholder:text-[#0B0F17]/40 focus:outline-none"
+              />
+              {queryText && (
+                <button
+                  type="button"
+                  onClick={() => setQueryText('')}
+                  aria-label="Clear search"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 text-[#0B0F17]/50 hover:text-[#0B0F17] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
 
-      {/* Category chips + Desktop Filters */}
-      <div className="space-y-2.5">
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          <button
-            type="button"
-            onClick={() => handleCategoryChange('all')}
-            className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-              selectedCategory === 'all' ? 'bg-[#081B33] text-white' : 'bg-white border border-slate-200 text-slate-700'
-            }`}
-          >
-            All Categories
-          </button>
-          {categories.map((cat) => (
             <button
-              key={cat.id}
               type="button"
-              onClick={() => handleCategoryChange(cat.slug)}
-              className={`h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedCategory === cat.slug ? 'bg-[#081B33] text-white' : 'bg-white border border-slate-200 text-slate-700'
-              }`}
+              onClick={() => setFilterSheetOpen(true)}
+              className="lg:hidden h-10 px-4 bg-[#0B0F17] text-white text-xs font-bold uppercase tracking-[0.1em] inline-flex items-center gap-2 shrink-0 cursor-pointer"
             >
-              {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Filter</span>
             </button>
-          ))}
+          </div>
         </div>
+      </section>
 
-        {/* Desktop filter toolbar */}
-        <div className="hidden sm:flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter by price range"
-              value={priceRange}
-              onChange={(e) => {
-                setPriceRange(e.target.value as PriceRange);
-                setPage(1);
-              }}
-              className="h-8 text-xs font-medium border border-slate-300 rounded-lg px-2.5 bg-white"
-            >
-              <option value="all">All Prices</option>
-              <option value="under-2000">Under ৳2,000</option>
-              <option value="2000-4000">৳2,000 – ৳4,000</option>
-              <option value="over-4000">Over ৳4,000</option>
-            </select>
-
-            <select
-              aria-label="Filter by brand"
-              value={selectedBrand}
-              onChange={(e) => {
-                setSelectedBrand(e.target.value);
-                setPage(1);
-              }}
-              className="h-8 text-xs font-medium border border-slate-300 rounded-lg px-2.5 bg-white"
-            >
-              <option value="all">All Brands</option>
-              {brands.map((b) => (
-                <option key={b} value={b}>{b}</option>
+      {/* Main Catalog Split: Left Sticky Rail + Wide Editorial Grid */}
+      <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-10 sm:py-14 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+        {/* Desktop Sticky Filter Sidebar */}
+        <aside className="hidden lg:block lg:col-span-3 sticky top-28 space-y-8 pr-4">
+          <div className="space-y-3 border-b border-[#E8E5DF] pb-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0B0F17]">
+                Category
+              </h2>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="text-[11px] font-semibold text-[#FF4500] hover:underline cursor-pointer"
+                >
+                  Reset all
+                </button>
+              )}
+            </div>
+            <ul className="space-y-2 text-[13.5px]">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => handleCategoryChange('all')}
+                  className={`cursor-pointer transition-colors ${
+                    selectedCategory === 'all'
+                      ? 'font-bold text-[#FF4500]'
+                      : 'text-[#0B0F17]/70 hover:text-[#0B0F17]'
+                  }`}
+                >
+                  All Categories
+                </button>
+              </li>
+              {categories.map((cat) => (
+                <li key={cat.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleCategoryChange(cat.slug)}
+                    className={`cursor-pointer transition-colors ${
+                      selectedCategory === cat.slug
+                        ? 'font-bold text-[#FF4500]'
+                        : 'text-[#0B0F17]/70 hover:text-[#0B0F17]'
+                    }`}
+                  >
+                    {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
+                  </button>
+                </li>
               ))}
-            </select>
+            </ul>
+          </div>
 
+          <div className="space-y-3 border-b border-[#E8E5DF] pb-6">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0B0F17]">
+              Price Range
+            </h2>
+            <div className="space-y-2 text-[13px]">
+              {[
+                { id: 'all', label: 'Any Price' },
+                { id: 'under-2000', label: 'Under ৳2,000' },
+                { id: '2000-4000', label: '৳2,000 – ৳4,000' },
+                { id: 'over-4000', label: 'Over ৳4,000' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setPriceRange(opt.id as PriceRange);
+                    setPage(1);
+                  }}
+                  className={`block cursor-pointer transition-colors ${
+                    priceRange === opt.id
+                      ? 'font-bold text-[#FF4500]'
+                      : 'text-[#0B0F17]/70 hover:text-[#0B0F17]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {brands.length > 0 && (
+            <div className="space-y-3 border-b border-[#E8E5DF] pb-6">
+              <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0B0F17]">
+                Brand
+              </h2>
+              <select
+                aria-label="Filter by brand"
+                value={selectedBrand}
+                onChange={(e) => {
+                  setSelectedBrand(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full h-10 px-3 text-xs border border-[#E8E5DF] bg-white text-[#0B0F17] focus:outline-none focus:border-[#0B0F17]"
+              >
+                <option value="all">All Brands</option>
+                {brands.map((b) => (
+                  <option key={b} value={b}>{b}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="space-y-3 border-b border-[#E8E5DF] pb-6">
+            <h2 className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#0B0F17]">
+              Rating
+            </h2>
             <select
               aria-label="Filter by minimum rating"
               value={minRating}
@@ -251,14 +330,16 @@ export default function Shop() {
                 setMinRating(Number(e.target.value));
                 setPage(1);
               }}
-              className="h-8 text-xs font-medium border border-slate-300 rounded-lg px-2.5 bg-white"
+              className="w-full h-10 px-3 text-xs border border-[#E8E5DF] bg-white text-[#0B0F17] focus:outline-none focus:border-[#0B0F17]"
             >
               <option value={0}>Any Rating</option>
               <option value={4}>4★ &amp; up</option>
               <option value={4.5}>4.5★ &amp; up</option>
             </select>
+          </div>
 
-            <label className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-slate-700 cursor-pointer">
+          <div className="space-y-3 text-[13px]">
+            <label className="flex items-center gap-2.5 cursor-pointer text-[#0B0F17]/80 hover:text-[#0B0F17]">
               <input
                 type="checkbox"
                 checked={discountedOnly}
@@ -266,11 +347,11 @@ export default function Shop() {
                   setDiscountedOnly(e.target.checked);
                   setPage(1);
                 }}
+                className="accent-[#FF4500]"
               />
-              <span>On Sale</span>
+              <span>On Sale Only</span>
             </label>
-
-            <label className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-medium text-slate-700 cursor-pointer">
+            <label className="flex items-center gap-2.5 cursor-pointer text-[#0B0F17]/80 hover:text-[#0B0F17]">
               <input
                 type="checkbox"
                 checked={inStockOnly}
@@ -278,153 +359,160 @@ export default function Shop() {
                   setInStockOnly(e.target.checked);
                   setPage(1);
                 }}
+                className="accent-[#FF4500]"
               />
-              <span>In Stock</span>
+              <span>In Stock Only</span>
             </label>
           </div>
+        </aside>
 
-          <div className="flex items-center gap-2">
-            {activeFilterCount > 0 && (
+        {/* Right Product Grid Column */}
+        <div className="lg:col-span-9 space-y-6">
+          {/* Mobile horizontal category underline strip + Sort */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E8E5DF] pb-4">
+            <div className="flex lg:hidden items-center gap-4 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => handleCategoryChange('all')}
+                className={`text-xs font-semibold uppercase tracking-[0.08em] pb-1 border-b-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedCategory === 'all' ? 'border-[#FF4500] text-[#0B0F17]' : 'border-transparent text-[#0B0F17]/50'
+                }`}
+              >
+                All
+              </button>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => handleCategoryChange(cat.slug)}
+                  className={`text-xs font-semibold uppercase tracking-[0.08em] pb-1 border-b-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectedCategory === cat.slug ? 'border-[#FF4500] text-[#0B0F17]' : 'border-transparent text-[#0B0F17]/50'
+                  }`}
+                >
+                  {language === 'bn' && cat.nameBn ? cat.nameBn : cat.name}
+                </button>
+              ))}
+            </div>
+
+            <p className="hidden lg:block text-xs text-[#0B0F17]/55 tabular-nums">
+              Page {safePage} of {totalPages}
+            </p>
+
+            <div className="flex items-center gap-3 ml-auto">
+              <span className="text-[11px] uppercase tracking-[0.12em] text-[#0B0F17]/45 font-semibold">
+                Sort
+              </span>
+              <select
+                aria-label="Sort products"
+                value={sortMode}
+                onChange={(e) => {
+                  setSortMode(e.target.value as SortMode);
+                  setPage(1);
+                }}
+                className="h-9 text-xs font-semibold bg-transparent border-b border-[#0B0F17]/25 text-[#0B0F17] focus:outline-none focus:border-[#0B0F17] cursor-pointer pr-2"
+              >
+                <option value="popular">Popularity</option>
+                <option value="price-asc">Price: Low to High</option>
+                <option value="price-desc">Price: High to Low</option>
+                <option value="rating">Top Rated</option>
+                <option value="newest">Newest Arrivals</option>
+              </select>
+            </div>
+          </div>
+
+          {isLoading ? (
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-10 sm:gap-x-6 lg:gap-x-8">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div key={n} className="space-y-3">
+                  <div className="aspect-[4/5] bg-[#F5F4F0] animate-pulse" />
+                  <div className="h-3 w-1/3 bg-[#F5F4F0] animate-pulse" />
+                  <div className="h-4 w-3/4 bg-[#F5F4F0] animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : paginated.length === 0 ? (
+            <div className="bg-[#F5F4F0] p-12 text-center space-y-4">
+              <p className="font-display text-xl font-bold text-[#0B0F17]">No products match your filters</p>
+              <p className="text-xs text-[#0B0F17]/60">Try clearing your search or picking another category.</p>
               <button
                 type="button"
                 onClick={resetFilters}
-                className="h-8 px-2.5 text-xs font-semibold text-[#FF5500] hover:underline cursor-pointer"
+                className="h-10 px-6 bg-[#0B0F17] text-white text-xs font-bold uppercase tracking-[0.12em] cursor-pointer hover:bg-[#FF4500] transition-colors"
               >
-                Clear all
+                Reset Filters
               </button>
-            )}
-            <select
-              aria-label="Sort products"
-              value={sortMode}
-              onChange={(e) => {
-                setSortMode(e.target.value as SortMode);
-                setPage(1);
-              }}
-              className="h-8 text-xs font-semibold border border-slate-300 rounded-lg px-2.5 bg-white text-[#081B33]"
-            >
-              <option value="popular">Sort: Popularity</option>
-              <option value="price-asc">Price: Low to High</option>
-              <option value="price-desc">Price: High to Low</option>
-              <option value="rating">Top Rated</option>
-              <option value="newest">Newest Arrivals</option>
-            </select>
-          </div>
-        </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-10 sm:gap-x-6 lg:gap-x-8">
+              {paginated.map((product) => (
+                <ProductCard key={product.id} product={product} />
+              ))}
+            </div>
+          )}
 
-        {/* Mobile Sort bar */}
-        <div className="sm:hidden grid grid-cols-2 gap-2">
-          <select
-            aria-label="Filter by price range"
-            value={priceRange}
-            onChange={(e) => {
-              setPriceRange(e.target.value as PriceRange);
-              setPage(1);
-            }}
-            className="h-9 text-xs font-medium border border-slate-300 rounded-lg px-2.5 bg-white"
-          >
-            <option value="all">All Prices</option>
-            <option value="under-2000">Under ৳2,000</option>
-            <option value="2000-4000">৳2,000 – ৳4,000</option>
-            <option value="over-4000">Over ৳4,000</option>
-          </select>
-          <select
-            aria-label="Sort products"
-            value={sortMode}
-            onChange={(e) => {
-              setSortMode(e.target.value as SortMode);
-              setPage(1);
-            }}
-            className="h-9 text-xs font-semibold border border-slate-300 rounded-lg px-2.5 bg-white"
-          >
-            <option value="popular">Popular</option>
-            <option value="price-asc">Price: Low-High</option>
-            <option value="price-desc">Price: High-Low</option>
-            <option value="rating">Top Rated</option>
-            <option value="newest">Newest</option>
-          </select>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-4 pt-8 border-t border-[#E8E5DF]">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="h-10 px-5 border border-[#0B0F17] text-xs font-bold uppercase tracking-[0.1em] text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+              >
+                Previous
+              </button>
+              <span className="text-xs font-mono tabular-nums text-[#0B0F17]/65">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                className="h-10 px-5 border border-[#0B0F17] text-xs font-bold uppercase tracking-[0.1em] text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+              >
+                Next
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Product Grid */}
-      {isLoading ? (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-            <div key={n} className="border border-slate-200 rounded-xl bg-white overflow-hidden">
-              <div className="aspect-square bg-slate-100 animate-pulse" />
-              <div className="p-3 space-y-2">
-                <div className="h-3 w-3/4 bg-slate-100 rounded animate-pulse" />
-                <div className="h-4 w-1/3 bg-slate-100 rounded animate-pulse" />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : paginated.length === 0 ? (
-        <div className="border border-slate-200 rounded-xl p-10 text-center space-y-3 bg-white">
-          <p className="text-sm font-bold text-[#081B33]">No products match your filters</p>
-          <p className="text-xs text-slate-500">Try clearing your search or selecting another category.</p>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold cursor-pointer"
-          >
-            Reset Filters
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {paginated.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
-      )}
-
-      {totalPages > 1 && (
-        <div className="flex items-center justify-center gap-2 pt-3">
-          <button
-            type="button"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] disabled:opacity-40 cursor-pointer"
-          >
-            Previous
-          </button>
-          <span className="text-xs font-mono tabular-nums text-slate-600 px-2">
-            Page {safePage} of {totalPages}
-          </span>
-          <button
-            type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="h-9 px-4 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] disabled:opacity-40 cursor-pointer"
-          >
-            Next
-          </button>
-        </div>
-      )}
-
       {/* Mobile Bottom Sheet Filters */}
       {filterSheetOpen && (
-        <div className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/50" role="dialog" aria-modal="true">
-          <div className="w-full bg-white rounded-t-2xl p-5 space-y-4 animate-slide-up safe-bottom">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
-              <h2 className="text-sm font-bold text-[#081B33]">Filter Products</h2>
+        <div className="lg:hidden fixed inset-0 z-50 flex items-end bg-black/55" role="dialog" aria-modal="true">
+          <div className="w-full bg-white p-6 space-y-5 animate-slide-up safe-bottom">
+            <div className="flex items-center justify-between border-b border-[#E8E5DF] pb-3">
+              <h2 className="font-display text-base font-bold text-[#0B0F17]">Filter Products</h2>
               <button
                 type="button"
                 onClick={() => setFilterSheetOpen(false)}
                 aria-label="Close filter sheet"
-                className="p-1 text-slate-400"
+                className="p-1 text-[#0B0F17]/50"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700">Brand</label>
+            <div className="space-y-4 text-xs">
+              <div className="space-y-1.5">
+                <label className="font-bold uppercase tracking-[0.1em] text-[#0B0F17]/60">Price Range</label>
+                <select
+                  value={priceRange}
+                  onChange={(e) => setPriceRange(e.target.value as PriceRange)}
+                  className="w-full h-11 border border-[#E8E5DF] px-3 bg-white"
+                >
+                  <option value="all">All Prices</option>
+                  <option value="under-2000">Under ৳2,000</option>
+                  <option value="2000-4000">৳2,000 – ৳4,000</option>
+                  <option value="over-4000">Over ৳4,000</option>
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="font-bold uppercase tracking-[0.1em] text-[#0B0F17]/60">Brand</label>
                 <select
                   value={selectedBrand}
                   onChange={(e) => setSelectedBrand(e.target.value)}
-                  className="w-full h-10 border border-slate-300 rounded-lg px-3 bg-white"
+                  className="w-full h-11 border border-[#E8E5DF] px-3 bg-white"
                 >
                   <option value="all">All Brands</option>
                   {brands.map((b) => (
@@ -433,14 +521,14 @@ export default function Shop() {
                 </select>
               </div>
 
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 flex items-center gap-1">
-                  <Star className="w-3.5 h-3.5 text-[#FF5500]" /> Minimum Rating
+              <div className="space-y-1.5">
+                <label className="font-bold uppercase tracking-[0.1em] text-[#0B0F17]/60 flex items-center gap-1">
+                  <Star className="w-3.5 h-3.5 text-[#FF4500]" /> Minimum Rating
                 </label>
                 <select
                   value={minRating}
                   onChange={(e) => setMinRating(Number(e.target.value))}
-                  className="w-full h-10 border border-slate-300 rounded-lg px-3 bg-white"
+                  className="w-full h-11 border border-[#E8E5DF] px-3 bg-white"
                 >
                   <option value={0}>Any Rating</option>
                   <option value={4}>4★ &amp; up</option>
@@ -448,43 +536,45 @@ export default function Shop() {
                 </select>
               </div>
 
-              <div className="flex items-center gap-5 pt-1">
+              <div className="flex items-center gap-6 pt-1">
                 <label className="inline-flex items-center gap-2 font-medium">
                   <input
                     type="checkbox"
                     checked={discountedOnly}
                     onChange={(e) => setDiscountedOnly(e.target.checked)}
+                    className="accent-[#FF4500]"
                   />
-                  <span>Discounted Only</span>
+                  <span>On Sale</span>
                 </label>
                 <label className="inline-flex items-center gap-2 font-medium">
                   <input
                     type="checkbox"
                     checked={inStockOnly}
                     onChange={(e) => setInStockOnly(e.target.checked)}
+                    className="accent-[#FF4500]"
                   />
-                  <span>In Stock Only</span>
+                  <span>In Stock</span>
                 </label>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 pt-2">
+            <div className="grid grid-cols-2 gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => {
                   resetFilters();
                   setFilterSheetOpen(false);
                 }}
-                className="h-10 rounded-xl border border-slate-300 text-xs font-semibold text-[#081B33]"
+                className="h-11 border border-[#0B0F17] text-xs font-bold uppercase tracking-[0.1em] text-[#0B0F17]"
               >
                 Reset
               </button>
               <button
                 type="button"
                 onClick={() => setFilterSheetOpen(false)}
-                className="h-10 rounded-xl bg-[#FF5500] text-white text-xs font-semibold"
+                className="h-11 bg-[#FF4500] text-white text-xs font-bold uppercase tracking-[0.1em]"
               >
-                Apply Filters
+                Apply
               </button>
             </div>
           </div>

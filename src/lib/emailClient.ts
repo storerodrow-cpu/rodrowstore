@@ -2,6 +2,27 @@ import { auth } from './firebase';
 import type { BrevoBrandingOptions, SendEmailResult, TransactionalEmailPayload } from './email';
 import type { BrevoKeyFormat } from './env';
 
+export interface BrevoLiveStatus {
+  checkedAt: string;
+  ok: boolean;
+  httpStatus: number;
+  code: string;
+  message: string;
+  outboundIp: string;
+  senderConfigured: boolean;
+  senderVerified: boolean | null;
+  senderActive?: boolean | null;
+}
+
+export interface BrevoVerifyResult extends BrevoLiveStatus {
+  keyFormat?: BrevoKeyFormat;
+  activeSenderSource?: 'settings_override' | 'env';
+  activeSenderMasked?: string;
+  verifiedSenders?: Array<{ email: string; name: string; active: boolean }>;
+  creditsRemaining?: number | null;
+  error?: string;
+}
+
 export interface ServerEmailStatus {
   configured: boolean;
   keyFormat: BrevoKeyFormat;
@@ -10,6 +31,7 @@ export interface ServerEmailStatus {
   senderName: string;
   deliveryMode: 'server';
   authActionMode: 'smtp_relay_required';
+  live?: BrevoLiveStatus;
 }
 
 export interface ServerEmailRequestOptions extends BrevoBrandingOptions {
@@ -23,9 +45,9 @@ async function getBearerHeader(): Promise<Record<string, string>> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-export async function fetchServerEmailStatus(): Promise<ServerEmailStatus> {
+export async function fetchServerEmailStatus(checkLive = false): Promise<ServerEmailStatus> {
   try {
-    const res = await fetch('/api/email/status', {
+    const res = await fetch(checkLive ? '/api/email/status?live=true' : '/api/email/status', {
       method: 'GET',
       headers: { accept: 'application/json' },
     });
@@ -42,6 +64,59 @@ export async function fetchServerEmailStatus(): Promise<ServerEmailStatus> {
       senderName: 'RODROW',
       deliveryMode: 'server',
       authActionMode: 'smtp_relay_required',
+    };
+  }
+}
+
+export async function verifyServerEmailConnection(senderEmailOverride?: string): Promise<BrevoVerifyResult> {
+  try {
+    const authHeader = await getBearerHeader();
+    const qs = senderEmailOverride?.trim()
+      ? `?senderEmail=${encodeURIComponent(senderEmailOverride.trim())}`
+      : '';
+    const res = await fetch(`/api/email/verify${qs}`, {
+      method: 'GET',
+      headers: { accept: 'application/json', ...authHeader },
+    });
+    const data = (await res.json().catch(() => ({}))) as Partial<BrevoVerifyResult>;
+    if (!res.ok) {
+      return {
+        checkedAt: new Date().toISOString(),
+        ok: false,
+        httpStatus: res.status,
+        code: data.code || `http_${res.status}`,
+        message: data.error || data.message || `Live verification failed (HTTP ${res.status}).`,
+        outboundIp: data.outboundIp || '',
+        senderConfigured: Boolean(data.senderConfigured),
+        senderVerified: null,
+      };
+    }
+    return {
+      checkedAt: data.checkedAt || new Date().toISOString(),
+      ok: Boolean(data.ok),
+      httpStatus: Number(data.httpStatus) || res.status,
+      code: data.code || (data.ok ? 'ok' : 'error'),
+      message: data.message || '',
+      outboundIp: data.outboundIp || '',
+      senderConfigured: Boolean(data.senderConfigured),
+      senderVerified: data.senderVerified ?? null,
+      senderActive: data.senderActive ?? null,
+      keyFormat: data.keyFormat,
+      activeSenderSource: data.activeSenderSource,
+      activeSenderMasked: data.activeSenderMasked,
+      verifiedSenders: data.verifiedSenders,
+      creditsRemaining: data.creditsRemaining,
+    };
+  } catch (err) {
+    return {
+      checkedAt: new Date().toISOString(),
+      ok: false,
+      httpStatus: 0,
+      code: 'network_error',
+      message: err instanceof Error ? err.message : 'Unable to reach verification endpoint.',
+      outboundIp: '',
+      senderConfigured: false,
+      senderVerified: null,
     };
   }
 }

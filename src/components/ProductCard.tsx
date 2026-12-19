@@ -12,9 +12,10 @@ interface ProductCardProps {
   product: Product;
   flashPrice?: number;
   flashSoldPercent?: number;
+  dark?: boolean;
 }
 
-export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCardProps) {
+export function ProductCard({ product, flashPrice, flashSoldPercent, dark = false }: ProductCardProps) {
   const addItem = useCartStore((s) => s.addItem);
   const { language, bnNumbers, wishlistIds, toggleWishlist } = useUiStore();
   const pushToast = useToastStore((s) => s.push);
@@ -39,35 +40,56 @@ export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCa
   };
 
   return (
-    <article className="group bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
-      <div className="relative aspect-square bg-[#F4F6F9] overflow-hidden">
+    <article className="group flex flex-col">
+      {/* Borderless editorial image frame */}
+      <div
+        className={`relative aspect-[4/5] overflow-hidden ${
+          dark ? 'bg-[#151B27]' : 'bg-[#F5F4F0]'
+        }`}
+      >
         <Link to={`/product/${product.slug}`} className="block w-full h-full">
           <FallbackImage
             src={product.images[0]}
             alt={product.name}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.045]"
           />
         </Link>
 
-        {discountPct > 0 && !isOutOfStock && (
-          <span className="absolute top-2.5 left-2.5 bg-[#081B33] text-white text-[10px] font-bold px-2 py-0.5 rounded tabular-nums">
+        {/* Single minimalist status tag */}
+        {isOutOfStock ? (
+          <span className="absolute top-3 left-3 bg-[#0B0F17] text-white text-[10px] font-bold uppercase tracking-[0.1em] px-2.5 py-1">
+            Sold Out
+          </span>
+        ) : discountPct > 0 ? (
+          <span className="absolute top-3 left-3 bg-[#FF4500] text-white text-[10px] font-bold uppercase tracking-[0.08em] px-2 py-1 tabular-nums">
             -{formatNumberLocale(discountPct, bnNumbers)}%
           </span>
-        )}
+        ) : null}
 
-        {isOutOfStock && (
-          <span className="absolute top-2.5 left-2.5 bg-slate-900/85 text-white text-[10px] font-semibold px-2 py-0.5 rounded">
-            Sold out
-          </span>
-        )}
-
+        {/* Subtle wishlist action */}
         <button
           type="button"
           onClick={handleWishlist}
           aria-label={wishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
-          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-lg bg-white/95 border border-slate-200 flex items-center justify-center text-slate-600 hover:text-[#FF5500] cursor-pointer transition-colors"
+          className={`absolute top-3 right-3 w-8 h-8 flex items-center justify-center transition-all cursor-pointer ${
+            wishlisted
+              ? 'bg-[#FFFFFF] text-[#FF4500]'
+              : 'bg-[#FFFFFF]/90 text-[#0B0F17]/70 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 hover:text-[#FF4500]'
+          }`}
         >
-          <Heart className={`w-3.5 h-3.5 ${wishlisted ? 'fill-[#FF5500] text-[#FF5500]' : ''}`} />
+          <Heart className={`w-3.5 h-3.5 ${wishlisted ? 'fill-[#FF4500]' : ''}`} />
+        </button>
+
+        {/* Slide-up Quick Add bar on desktop + tactile button on mobile */}
+        <button
+          type="button"
+          disabled={isOutOfStock}
+          onClick={handleQuickAdd}
+          aria-label={`Add ${product.name} to bag`}
+          className="hidden sm:flex items-center justify-center gap-2 absolute inset-x-0 bottom-0 h-11 bg-[#0B0F17]/95 text-white text-[11px] font-semibold uppercase tracking-[0.12em] translate-y-full group-hover:translate-y-0 transition-transform duration-250 ease-out hover:bg-[#FF4500] disabled:bg-slate-600 disabled:cursor-not-allowed cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>{isOutOfStock ? 'Unavailable' : 'Quick Add'}</span>
         </button>
 
         <button
@@ -75,56 +97,62 @@ export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCa
           disabled={isOutOfStock}
           onClick={handleQuickAdd}
           aria-label={`Add ${product.name} to bag`}
-          className="absolute bottom-2.5 right-2.5 w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-[#081B33] text-white flex items-center justify-center hover:bg-[#FF5500] active:scale-95 disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer"
+          className="sm:hidden absolute bottom-2.5 right-2.5 w-9 h-9 bg-[#0B0F17] text-white flex items-center justify-center active:bg-[#FF4500] disabled:opacity-40 cursor-pointer"
         >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
+          <Plus className="w-4 h-4 stroke-[2.2]" />
         </button>
       </div>
 
-      <div className="p-3 sm:p-3.5 flex-1 flex flex-col justify-between gap-2.5">
+      {/* Unboxed editorial metadata */}
+      <div className="pt-3.5 flex-1 flex flex-col justify-between gap-2">
         <div className="space-y-1">
-          {product.categoryName && (
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
-              {product.categoryName}
+          <div className="flex items-center justify-between gap-2">
+            <p
+              className={`text-[10.5px] font-semibold uppercase tracking-[0.1em] truncate ${
+                dark ? 'text-white/50' : 'text-[#0B0F17]/45'
+              }`}
+            >
+              {product.categoryName || 'RODROW'}
             </p>
-          )}
+            {hasRealRatings && (
+              <span
+                className={`inline-flex items-center gap-1 text-[11px] font-medium tabular-nums shrink-0 ${
+                  dark ? 'text-white/75' : 'text-[#0B0F17]/70'
+                }`}
+              >
+                <Star className="w-3 h-3 fill-[#FF4500] text-[#FF4500]" />
+                {(product.ratingAvg ?? 0).toFixed(1)}
+              </span>
+            )}
+          </div>
+
           <Link
             to={`/product/${product.slug}`}
-            className="block text-[13px] sm:text-[14px] font-semibold text-[#081B33] hover:text-[#FF5500] transition-colors line-clamp-2 leading-snug min-h-[2.45em]"
+            className={`block font-display text-[15px] sm:text-[16px] font-semibold leading-snug line-clamp-2 transition-colors ${
+              dark
+                ? 'text-white hover:text-[#FF7A00]'
+                : 'text-[#0B0F17] hover:text-[#FF4500]'
+            }`}
           >
             {title}
           </Link>
-
-          <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-            {hasRealRatings ? (
-              <>
-                <span className="inline-flex items-center gap-0.5 text-[#081B33] font-semibold tabular-nums">
-                  <Star className="w-3 h-3 fill-[#FF5500] text-[#FF5500]" />
-                  {(product.ratingAvg ?? 0).toFixed(1)}
-                </span>
-                <span className="tabular-nums text-slate-400">
-                  ({formatNumberLocale(product.ratingCount!, bnNumbers)})
-                </span>
-              </>
-            ) : (
-              <span className="text-slate-400 font-medium">New arrival</span>
-            )}
-            {typeof product.soldCount === 'number' && product.soldCount > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums truncate">{formatNumberLocale(product.soldCount, bnNumbers)} sold</span>
-              </>
-            )}
-          </div>
         </div>
 
-        <div className="space-y-1.5 pt-1 border-t border-slate-100">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[14px] sm:text-[15px] font-bold font-mono tabular-nums text-[#081B33]">
+        <div className="space-y-2 pt-0.5">
+          <div className="flex items-baseline gap-2.5">
+            <span
+              className={`font-display text-[15px] sm:text-[16px] font-bold tabular-nums tracking-tight ${
+                dark ? 'text-white' : 'text-[#0B0F17]'
+              }`}
+            >
               {formatBDT(effectivePrice, bnNumbers)}
             </span>
             {discountPct > 0 && (
-              <span className="text-[11px] font-mono tabular-nums text-slate-400 line-through">
+              <span
+                className={`text-[12px] tabular-nums line-through ${
+                  dark ? 'text-white/40' : 'text-[#0B0F17]/38'
+                }`}
+              >
                 {formatBDT(product.price, bnNumbers)}
               </span>
             )}
@@ -132,13 +160,13 @@ export function ProductCard({ product, flashPrice, flashSoldPercent }: ProductCa
 
           {typeof flashSoldPercent === 'number' && (
             <div className="space-y-1">
-              <div className="h-1 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div className={`h-[2px] w-full overflow-hidden ${dark ? 'bg-white/15' : 'bg-[#E8E5DF]'}`}>
                 <div
-                  className="h-full rounded-full bg-[#FF5500]"
+                  className="h-full bg-[#FF4500]"
                   style={{ width: `${Math.min(100, Math.max(10, flashSoldPercent))}%` }}
                 />
               </div>
-              <p className="text-[10.5px] font-medium text-slate-500 tabular-nums">
+              <p className={`text-[10.5px] font-mono tabular-nums ${dark ? 'text-white/55' : 'text-[#0B0F17]/50'}`}>
                 {formatNumberLocale(flashSoldPercent, bnNumbers)}% claimed
               </p>
             </div>

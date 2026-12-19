@@ -115,12 +115,12 @@ export default function ProductDetails() {
 
   if (isLoading) {
     return (
-      <div className="max-w-6xl mx-auto px-3 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="aspect-square rounded-2xl bg-slate-200/70 animate-pulse" />
-        <div className="space-y-3">
-          <div className="h-7 w-2/3 bg-slate-200/70 rounded animate-pulse" />
-          <div className="h-5 w-1/3 bg-slate-200/70 rounded animate-pulse" />
-          <div className="h-28 bg-slate-200/70 rounded animate-pulse" />
+      <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10">
+        <div className="lg:col-span-7 aspect-[4/3] bg-[#F5F4F0] animate-pulse" />
+        <div className="lg:col-span-5 space-y-4">
+          <div className="h-9 w-2/3 bg-[#F5F4F0] animate-pulse" />
+          <div className="h-6 w-1/3 bg-[#F5F4F0] animate-pulse" />
+          <div className="h-32 bg-[#F5F4F0] animate-pulse" />
         </div>
       </div>
     );
@@ -331,7 +331,7 @@ export default function ProductDetails() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-12 space-y-6">
+    <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-6 sm:py-10 pb-28 lg:pb-20 space-y-14">
       <SeoHead
         title={product.seoTitle || `${product.name} – RODROW Bangladesh`}
         description={product.seoDescription || plainDescription.slice(0, 155)}
@@ -340,16 +340,16 @@ export default function ProductDetails() {
       />
 
       <div>
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-6 pb-4 border-b border-[#E8E5DF]">
           <Link
             to="/shop"
-            className="inline-flex items-center gap-1.5 h-9 text-xs font-medium text-slate-500 hover:text-[#081B33]"
+            className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[#0B0F17]/65 hover:text-[#0B0F17] transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back to Shop</span>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-4">
             <button
               type="button"
               onClick={() => {
@@ -357,28 +357,28 @@ export default function ProductDetails() {
                 pushToast(added ? 'Saved to wishlist' : 'Removed from wishlist', 'info');
               }}
               aria-label="Toggle wishlist"
-              className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#081B33] inline-flex items-center gap-1.5 cursor-pointer"
+              className="text-xs font-semibold uppercase tracking-[0.08em] text-[#0B0F17]/75 hover:text-[#FF4500] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Heart className={`w-3.5 h-3.5 ${wishlisted ? 'fill-[#FF5500] text-[#FF5500]' : ''}`} />
-              <span>{wishlisted ? 'Saved' : 'Wishlist'}</span>
+              <Heart className={`w-4 h-4 ${wishlisted ? 'fill-[#FF4500] text-[#FF4500]' : ''}`} />
+              <span className="hidden sm:inline">{wishlisted ? 'Saved' : 'Save'}</span>
             </button>
             <button
               type="button"
               onClick={() => void handleShare()}
               aria-label="Share product"
-              className="h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-medium text-[#081B33] inline-flex items-center gap-1.5 cursor-pointer"
+              className="text-xs font-semibold uppercase tracking-[0.08em] text-[#0B0F17]/75 hover:text-[#FF4500] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>Share</span>
+              <Share2 className="w-4 h-4" />
+              <span className="hidden sm:inline">Share</span>
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-start">
           {/* Gallery with Swipe + Zoom */}
-          <div className="lg:col-span-6 space-y-2.5 lg:sticky lg:top-24">
+          <div className="lg:col-span-7 space-y-3 lg:sticky lg:top-28">
             <div
-              className="aspect-square sm:aspect-[4/3] rounded-2xl overflow-hidden bg-white border border-slate-200 relative group cursor-zoom-in"
+              className="aspect-square sm:aspect-[4/3] overflow-hidden bg-[#F5F4F0] relative group cursor-zoom-in"
               onClick={() => setZoomOpen(true)}
               onTouchStart={(e) => {
                 touchStartX.current = e.touches[0]?.clientX ?? null;
@@ -398,24 +398,24 @@ export default function ProductDetails() {
                 className="w-full h-full object-cover"
               />
               {discountPct > 0 && (
-                <span className="absolute top-3 left-3 bg-[#FF5500] text-white text-[11px] font-bold px-2 py-0.5 rounded tabular-nums">
+                <span className="absolute top-4 left-4 bg-[#FF4500] text-white text-[11px] font-bold uppercase tracking-[0.08em] px-2.5 py-1 tabular-nums">
                   -{discountPct}%
                 </span>
               )}
-              <span className="absolute bottom-3 right-3 w-8 h-8 rounded-lg bg-black/55 text-white flex items-center justify-center">
+              <span className="absolute bottom-4 right-4 w-9 h-9 bg-[#0B0F17]/75 text-white flex items-center justify-center">
                 <ZoomIn className="w-4 h-4" />
               </span>
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar pb-1">
               {activeGallery.map((img, idx) => (
                 <button
                   key={`${img}-${idx}`}
                   type="button"
                   onClick={() => setSelectedImage(idx)}
                   aria-label={`View image ${idx + 1}`}
-                  className={`w-16 h-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer ${
-                    selectedImage === idx ? 'border-[#FF5500]' : 'border-slate-200 opacity-75 hover:opacity-100'
+                  className={`w-20 h-20 overflow-hidden bg-[#F5F4F0] border-2 shrink-0 cursor-pointer transition-opacity ${
+                    selectedImage === idx ? 'border-[#0B0F17] opacity-100' : 'border-transparent opacity-60 hover:opacity-100'
                   }`}
                 >
                   <FallbackImage src={img} alt={`${product.name} thumbnail ${idx + 1}`} className="w-full h-full object-cover" />
@@ -426,21 +426,21 @@ export default function ProductDetails() {
                   href={product.videoUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="w-16 h-16 rounded-xl border border-slate-300 bg-slate-900 text-white flex flex-col items-center justify-center gap-1 text-[10px] font-semibold shrink-0"
+                  className="w-20 h-20 bg-[#0B0F17] text-white flex flex-col items-center justify-center gap-1 text-[10px] font-semibold uppercase tracking-wider shrink-0"
                 >
-                  <PlayCircle className="w-5 h-5 text-[#FF5500]" />
+                  <PlayCircle className="w-5 h-5 text-[#FF4500]" />
                   <span>Video</span>
                 </a>
               )}
             </div>
           </div>
 
-          {/* Purchase & Delivery Module */}
-          <div className="lg:col-span-6 space-y-4">
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                  <span className="font-semibold text-[#081B33]">
+          {/* Contiguous Purchase & Delivery Module */}
+          <div className="lg:col-span-5 space-y-6">
+            <div className="space-y-6">
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-[0.14em]">
+                  <span className="font-bold text-[#0B0F17]/50">
                     {product.brand || 'RODROW'} · {product.categoryName}
                   </span>
                   <span
@@ -455,42 +455,42 @@ export default function ProductDetails() {
                     {isOutOfStock
                       ? 'Out of Stock'
                       : effectiveStock <= 5
-                        ? `Only ${effectiveStock} left!`
+                        ? `Only ${effectiveStock} left`
                         : `In Stock (${effectiveStock})`}
                   </span>
                 </div>
 
-                <h1 className="text-lg sm:text-2xl font-bold text-[#081B33] leading-snug">
+                <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-[-0.025em] text-[#0B0F17] leading-[1.08]">
                   {language === 'bn' && product.nameBn ? product.nameBn : product.name}
                 </h1>
 
-                <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
-                  <a href="#reviews" className="inline-flex items-center gap-1 font-medium text-[#081B33] hover:text-[#FF5500]">
-                    <Star className={`w-3.5 h-3.5 ${displayReviewCount > 0 ? 'fill-[#FF5500] text-[#FF5500]' : 'text-slate-300'}`} />
+                <div className="flex flex-wrap items-center gap-3 text-xs pt-1">
+                  <a href="#reviews" className="inline-flex items-center gap-1 font-medium text-[#0B0F17] hover:text-[#FF4500]">
+                    <Star className={`w-3.5 h-3.5 ${displayReviewCount > 0 ? 'fill-[#FF4500] text-[#FF4500]' : 'text-slate-300'}`} />
                     {displayReviewCount > 0 ? (
                       <>
                         <span className="font-bold tabular-nums">{displayRating.toFixed(1)}</span>
-                        <span className="text-slate-500 tabular-nums">({displayReviewCount} reviews)</span>
+                        <span className="text-[#0B0F17]/55 tabular-nums">({displayReviewCount} reviews)</span>
                       </>
                     ) : (
-                      <span className="text-slate-500">New arrival</span>
+                      <span className="text-[#0B0F17]/55">New arrival</span>
                     )}
                   </a>
-                  <span className="text-slate-300">|</span>
-                  <a href="#qa" className="text-slate-500 hover:text-[#081B33]">
-                    {questions.length} Answered Questions
+                  <span className="text-[#E8E5DF]">|</span>
+                  <a href="#qa" className="text-[#0B0F17]/60 hover:text-[#0B0F17]">
+                    {questions.length} Q&amp;A
                   </a>
                   {typeof product.soldCount === 'number' && product.soldCount > 0 && (
                     <>
-                      <span className="text-slate-300">|</span>
-                      <span className="text-slate-600 tabular-nums">{product.soldCount} sold</span>
+                      <span className="text-[#E8E5DF]">|</span>
+                      <span className="text-[#0B0F17]/65 tabular-nums">{product.soldCount} sold</span>
                     </>
                   )}
                 </div>
               </div>
 
-              <div className="flex items-baseline gap-2.5 pb-3 border-b border-slate-100">
-                <span className="text-2xl font-extrabold font-mono tabular-nums text-[#FF5500]">
+              <div className="flex items-baseline gap-3 pb-5 border-b border-[#E8E5DF]">
+                <span className="font-display text-3xl sm:text-4xl font-bold tabular-nums text-[#0B0F17]">
                   {formatBDT(effectivePrice, bnNumbers)}
                 </span>
                 {discountPct > 0 && (
@@ -534,17 +534,17 @@ export default function ProductDetails() {
               )}
 
               <div className="flex items-center gap-2.5">
-                <div className="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden h-10">
+                <div className="inline-flex items-center border border-[#E8E5DF] h-12">
                   <button
                     type="button"
                     disabled={quantity <= 1}
                     onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                     aria-label="Decrease quantity"
-                    className="w-10 h-10 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    className="w-11 h-12 flex items-center justify-center text-[#0B0F17] hover:bg-[#F5F4F0] disabled:opacity-40 cursor-pointer"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
-                  <span className="px-3 text-xs font-mono tabular-nums font-bold text-[#081B33]">
+                  <span className="px-3 text-xs font-mono tabular-nums font-bold text-[#0B0F17]">
                     {formatNumberLocale(quantity, bnNumbers)}
                   </span>
                   <button
@@ -552,7 +552,7 @@ export default function ProductDetails() {
                     disabled={isOutOfStock || quantity >= effectiveStock}
                     onClick={() => setQuantity((q) => Math.min(effectiveStock, q + 1))}
                     aria-label="Increase quantity"
-                    className="w-10 h-10 flex items-center justify-center text-slate-600 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    className="w-11 h-12 flex items-center justify-center text-[#0B0F17] hover:bg-[#F5F4F0] disabled:opacity-40 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -562,7 +562,7 @@ export default function ProductDetails() {
                   type="button"
                   disabled={isOutOfStock}
                   onClick={handleAdd}
-                  className="flex-1 h-10 inline-flex items-center justify-center gap-2 px-4 rounded-lg bg-[#081B33] text-white text-xs sm:text-sm font-semibold hover:bg-[#102A4C] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                  className="flex-1 h-12 inline-flex items-center justify-center gap-2 px-4 bg-[#0B0F17] text-white text-xs font-bold uppercase tracking-[0.12em] hover:bg-[#1E2638] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
                   <span>{isOutOfStock ? 'Out of Stock' : 'Add to Bag'}</span>
@@ -572,7 +572,7 @@ export default function ProductDetails() {
                   type="button"
                   disabled={isOutOfStock}
                   onClick={handleBuyNow}
-                  className="flex-1 h-10 inline-flex items-center justify-center px-4 rounded-lg bg-[#FF5500] text-white text-xs sm:text-sm font-semibold hover:bg-[#E04800] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
+                  className="flex-1 h-12 inline-flex items-center justify-center px-4 bg-[#FF4500] text-white text-xs font-bold uppercase tracking-[0.12em] hover:bg-[#DC3B00] disabled:bg-slate-200 disabled:text-slate-400 transition-colors cursor-pointer"
                 >
                   Buy Now
                 </button>
@@ -593,17 +593,17 @@ export default function ProductDetails() {
               )}
             </div>
 
-            {/* District Delivery Estimate & Warranty Card */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
+            {/* District Delivery Estimate & Warranty Strip */}
+            <div className="bg-[#F5F4F0] p-5 space-y-3.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-[#081B33] flex items-center gap-1.5">
-                  <Truck className="w-4 h-4 text-[#FF5500]" /> Delivery Options
+                <span className="font-bold uppercase tracking-[0.12em] text-[#0B0F17] flex items-center gap-2 text-[11px]">
+                  <Truck className="w-4 h-4 text-[#FF4500]" /> Delivery Options
                 </span>
                 <select
                   aria-label="Check delivery charge by district"
                   value={deliveryDistrict}
                   onChange={(e) => setDeliveryDistrict(e.target.value)}
-                  className="h-8 px-2 border border-slate-300 rounded-lg text-xs font-medium bg-white"
+                  className="h-9 px-3 border border-[#D9D5CD] text-xs font-medium bg-white"
                 >
                   {BD_DISTRICTS.map((d) => (
                     <option key={d} value={d}>{d}</option>
@@ -611,23 +611,23 @@ export default function ProductDetails() {
                 </select>
               </div>
 
-              <div className="flex items-center justify-between bg-slate-50 rounded-lg p-2.5">
+              <div className="flex items-center justify-between border-t border-[#E8E5DF] pt-3">
                 <div>
-                  <p className="font-semibold text-[#081B33]">Standard Delivery ({deliveryDistrict})</p>
-                  <p className="text-[11px] text-slate-500">Est. arrival: {estimatedEta}</p>
+                  <p className="font-semibold text-[#0B0F17]">Standard Delivery ({deliveryDistrict})</p>
+                  <p className="text-[11px] text-[#0B0F17]/55">Est. arrival: {estimatedEta}</p>
                 </div>
-                <span className="font-mono font-bold text-[#081B33]">
+                <span className="font-mono font-bold text-[#0B0F17]">
                   {estimatedDeliveryFee === 0 ? 'Free' : formatBDT(estimatedDeliveryFee, bnNumbers)}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1 text-[11px] text-slate-600">
-                <div className="flex items-start gap-1.5">
-                  <RotateCcw className="w-3.5 h-3.5 text-[#FF5500] shrink-0 mt-0.5" />
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E8E5DF] text-[11px] text-[#0B0F17]/70">
+                <div className="flex items-start gap-2">
+                  <RotateCcw className="w-3.5 h-3.5 text-[#FF4500] shrink-0 mt-0.5" />
                   <span>{product.returnPolicy || '7-day easy replacement & return'}</span>
                 </div>
-                <div className="flex items-start gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#FF5500] shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#FF4500] shrink-0 mt-0.5" />
                   <span>{product.warrantyInfo || '100% Authentic · Quality Checked'}</span>
                 </div>
               </div>

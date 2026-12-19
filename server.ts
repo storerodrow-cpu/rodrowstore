@@ -1,10 +1,18 @@
 import 'dotenv/config';
+import dns from 'node:dns';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+
+// Prefer IPv4 so Brevo API IP allowlists match IPv4 addresses reliably instead of drifting to IPv6.
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // ignore on runtimes that do not support setDefaultResultOrder
+}
 import {
   isDeliverableCustomerEmail,
   sendTransactionalEmail,
@@ -215,12 +223,237 @@ async function createServer() {
     res.json({ ok: true, service: 'rodrow-api' });
   });
 
-  // Safe public diagnostics for Admin Email Hub & Store Settings (never exposes key material)
-  app.get('/api/email/status', (req: Request, res: Response) => {
+  interface BrevoLiveCheck {
+    checkedAt: string;
+    ok: boolean;
+    httpStatus: number;
+    code: string;
+    message: string;
+    outboundIp: string;
+    senderConfigured: boolean;
+    senderVerified: boolean | null;
+    senderActive?: boolean | null;
+    verifiedSenders?: Array<{ email: string; name: string; active: boolean }>;
+    creditsRemaining?: number | null;
+  }
+
+  let cachedLiveCheck: { at: number; data: BrevoLiveCheck } | null = null;
+
+  async function detectOutboundIpv4(): Promise<string> {
+    try {
+      const controller = new AbortController();
+      const t = setTimeout(() => controller.abort(), 3000);
+      const r = await fetch('https://api.ipify.org?format=json', { signal: controller.signal });
+      clearTimeout(t);
+      if (!r.ok) return '';
+      const d = (await r.json()) as { ip?: string };
+      return typeof d.ip === 'string' ? d.ip : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function sanitizePublicMessage(msg: string): string {
+    return msg
+      .replace(/xkeysib-[A-Za-z0-9_-]+/g, '[redacted-key]')
+      .replace(/xsmtpsib-[A-Za-z0-9_-]+/g, '[redacted-key]')
+      .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
+  }
+
+  async function runBrevoLiveCheck(cfg: ReturnType<typeof getServerBrevoConfig>, force = false): Promise<BrevoLiveCheck> {
+    const now = Date.now();
+    if (!force && cachedLiveCheck && now - cachedLiveCheck.at < 30_000) {
+      return cachedLiveCheck.data;
+    }
+
+    const senderConfigured = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.senderEmail);
+    const diag = getBrevoKeyDiagnostics(cfg.apiKey);
+
+    if (!cfg.apiKey) {
+      return {
+        checkedAt: new Date().toISOString(),
+        ok: false,
+        httpStatus: 0,
+        code: 'missing_key',
+        message: 'BREVO_API_KEY is not set in server environment variables.',
+        outboundIp: '',
+        senderConfigured,
+        senderVerified: null,
+      };
+    }
+
+    if (diag.format === 'smtp_key') {
+      return {
+        checkedAt: new Date().toISOString(),
+        ok: false,
+        httpStatus: 0,
+        code: 'smtp_key',
+        message: 'BREVO_API_KEY is an SMTP key (xsmtpsib-...). Use a v3 API key starting with xkeysib-.',
+        outboundIp: '',
+        senderConfigured,
+        senderVerified: null,
+      };
+    }
+
+    if (diag.format === 'masked') {
+      return {
+        checkedAt: new Date().toISOString(),
+        ok: false,
+        httpStatus: 0,
+        code: 'masked_key',
+        message: 'BREVO_API_KEY is masked. Paste the full unmasked xkeysib-... key.',
+        outboundIp: '',
+        senderConfigured,
+        senderVerified: null,
+      };
+    }
+
+    const outboundIpPromise = detectOutboundIpv4();
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const acctRes = await fetch('https://api.brevo.com/v3/account', {
+        headers: {
+          accept: 'application/json',
+          'api-key': cfg.apiKey,
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!acctRes.ok) {
+        let brevoCode = '';
+        let brevoMessage = '';
+        try {
+          const body = (await acctRes.json()) as { code?: string; message?: string };
+          brevoCode = body.code || '';
+          brevoMessage = body.message || '';
+        } catch {
+          // non-JSON body
+        }
+        const outboundIp = await outboundIpPromise;
+        const result: BrevoLiveCheck = {
+          checkedAt: new Date().toISOString(),
+          ok: false,
+          httpStatus: acctRes.status,
+          code: brevoCode || `http_${acctRes.status}`,
+          message: brevoMessage || `Brevo returned HTTP ${acctRes.status}.`,
+          outboundIp,
+          senderConfigured,
+          senderVerified: null,
+        };
+        cachedLiveCheck = { at: now, data: result };
+        return result;
+      }
+
+      const acctData = (await acctRes.json()) as {
+        plan?: Array<{ credits?: number; creditsType?: string }>;
+      };
+      const sendCredits = acctData.plan?.find((p) => p.creditsType === 'sendLimit')?.credits ?? acctData.plan?.[0]?.credits ?? null;
+
+      let senderVerified: boolean | null = null;
+      let senderActive: boolean | null = null;
+      let verifiedSenders: Array<{ email: string; name: string; active: boolean }> = [];
+
+      try {
+        const senderRes = await fetch('https://api.brevo.com/v3/senders', {
+          headers: { accept: 'application/json', 'api-key': cfg.apiKey },
+        });
+        if (senderRes.ok) {
+          const senderJson = (await senderRes.json()) as {
+            senders?: Array<{ email?: string; name?: string; active?: boolean }>;
+          };
+          verifiedSenders = (senderJson.senders || [])
+            .filter((s) => typeof s.email === 'string')
+            .map((s) => ({
+              email: String(s.email).toLowerCase(),
+              name: String(s.name || ''),
+              active: Boolean(s.active),
+            }));
+          if (senderConfigured) {
+            const match = verifiedSenders.find((s) => s.email === cfg.senderEmail.trim().toLowerCase());
+            senderVerified = Boolean(match);
+            senderActive = match ? match.active : false;
+          }
+        }
+      } catch {
+        // leave sender check null if endpoint unavailable
+      }
+
+      const outboundIp = await outboundIpPromise;
+      const ok = senderConfigured && senderVerified !== false && senderActive !== false;
+      let message = 'Connected to Brevo API v3 successfully.';
+      let code = 'ok';
+      if (!senderConfigured) {
+        code = 'missing_sender';
+        message = 'Brevo API key is valid, but BREVO_SENDER_EMAIL is missing.';
+      } else if (senderVerified === false) {
+        code = 'sender_not_found';
+        message = 'Sender email is not registered in Brevo → Senders, Domains & Dedicated IPs → Senders.';
+      } else if (senderActive === false) {
+        code = 'sender_unverified';
+        message = 'Sender email exists in Brevo but is not verified/active yet.';
+      } else if (sendCredits !== null && sendCredits <= 0) {
+        code = 'no_credits';
+        message = 'Connected to Brevo, but daily/plan send credits are exhausted.';
+      }
+
+      const result: BrevoLiveCheck = {
+        checkedAt: new Date().toISOString(),
+        ok: ok && !(sendCredits !== null && sendCredits <= 0),
+        httpStatus: 200,
+        code,
+        message,
+        outboundIp,
+        senderConfigured,
+        senderVerified,
+        senderActive,
+        verifiedSenders,
+        creditsRemaining: sendCredits,
+      };
+      cachedLiveCheck = { at: now, data: result };
+      return result;
+    } catch (err) {
+      const outboundIp = await outboundIpPromise;
+      const result: BrevoLiveCheck = {
+        checkedAt: new Date().toISOString(),
+        ok: false,
+        httpStatus: 0,
+        code: 'network_error',
+        message: err instanceof Error ? err.message : 'Unable to reach Brevo API.',
+        outboundIp,
+        senderConfigured,
+        senderVerified: null,
+      };
+      cachedLiveCheck = { at: now, data: result };
+      return result;
+    }
+  }
+
+  // Safe diagnostics for Admin Email Hub & Store Settings (never exposes key material or PII)
+  app.get('/api/email/status', async (req: Request, res: Response) => {
     const cfg = getServerBrevoConfig(req);
     const diag = getBrevoKeyDiagnostics(cfg.apiKey);
     const senderConfigured = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.senderEmail);
     const keyValid = diag.format === 'v3_api';
+    const checkLive = req.query.live === 'true';
+
+    let live: Omit<BrevoLiveCheck, 'verifiedSenders' | 'creditsRemaining'> | undefined;
+    if (checkLive) {
+      const full = await runBrevoLiveCheck(cfg, false);
+      live = {
+        checkedAt: full.checkedAt,
+        ok: full.ok,
+        httpStatus: full.httpStatus,
+        code: full.code,
+        message: sanitizePublicMessage(full.message),
+        outboundIp: full.outboundIp,
+        senderConfigured: full.senderConfigured,
+        senderVerified: full.senderVerified,
+        senderActive: full.senderActive,
+      };
+    }
+
     res.json({
       configured: Boolean(cfg.apiKey && keyValid && senderConfigured),
       keyFormat: diag.format,
@@ -229,6 +462,42 @@ async function createServer() {
       senderName: cfg.senderName,
       deliveryMode: 'server',
       authActionMode: 'smtp_relay_required',
+      ...(live ? { live } : {}),
+    });
+  });
+
+  // Admin-only full live Brevo diagnostic (account auth + verified senders + outbound IP + remaining credits)
+  app.get('/api/email/verify', async (req: Request, res: Response) => {
+    const authResult = await extractVerifiedToken(req);
+    if (!authResult) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return;
+    }
+    const adminAllowed = await isCallerAdmin(authResult.token, authResult.raw);
+    if (!adminAllowed) {
+      res.status(403).json({ ok: false, error: 'Verified admin access required.' });
+      return;
+    }
+
+    const overrideEmail = typeof req.query.senderEmail === 'string' ? req.query.senderEmail : undefined;
+    const cfg = getServerBrevoConfig(req, overrideEmail ? { email: overrideEmail } : undefined);
+    const diag = getBrevoKeyDiagnostics(cfg.apiKey);
+    const result = await runBrevoLiveCheck(cfg, true);
+
+    if (!result.ok) {
+      console.warn('[brevo-verify]', {
+        httpStatus: result.httpStatus,
+        code: result.code,
+        outboundIp: result.outboundIp,
+        senderVerified: result.senderVerified,
+      });
+    }
+
+    res.json({
+      ...result,
+      keyFormat: diag.format,
+      activeSenderSource: normalizeBrevoSenderEmail(overrideEmail || '') ? 'settings_override' : 'env',
+      activeSenderMasked: cfg.senderEmail ? maskEmail(cfg.senderEmail) : '',
     });
   });
 
@@ -279,6 +548,13 @@ async function createServer() {
       },
       payload,
     );
+    if (!result.sent) {
+      console.warn('[email/send]', {
+        type: payload.type,
+        skipped: Boolean(result.skipped),
+        reason: result.reason ? sanitizePublicMessage(result.reason) : 'unknown',
+      });
+    }
     res.status(result.sent ? 200 : result.skipped ? 200 : 502).json(result);
   });
 
@@ -341,6 +617,13 @@ async function createServer() {
       },
       payload,
     );
+    if (!result.sent) {
+      console.warn('[orders/notify]', {
+        type: payload.type,
+        skipped: Boolean(result.skipped),
+        reason: result.reason ? sanitizePublicMessage(result.reason) : 'unknown',
+      });
+    }
     res.json(result);
   });
 
@@ -393,6 +676,13 @@ async function createServer() {
         toName,
       },
     );
+    if (!result.sent) {
+      welcomeSentCache.delete(authResult.token.uid);
+      console.warn('[auth/send-welcome]', {
+        skipped: Boolean(result.skipped),
+        reason: result.reason ? sanitizePublicMessage(result.reason) : 'unknown',
+      });
+    }
     res.json(result);
   });
 

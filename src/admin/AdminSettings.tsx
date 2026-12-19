@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertCircle, CheckCircle2, Mail, Send } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Mail, RefreshCw, Send } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useAuth } from '../hooks/useAuth';
@@ -15,6 +15,8 @@ import { buildTestEmailPayload, isDeliverableCustomerEmail } from '../lib/email'
 import {
   fetchServerEmailStatus,
   sendAdminEmailViaServer,
+  verifyServerEmailConnection,
+  type BrevoVerifyResult,
   type ServerEmailStatus,
 } from '../lib/emailClient';
 import { db } from '../lib/firebase';
@@ -36,6 +38,8 @@ export default function AdminSettings() {
   const [sendingTest, setSendingTest] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(null);
   const [serverEmailStatus, setServerEmailStatus] = useState<ServerEmailStatus | null>(null);
+  const [liveCheck, setLiveCheck] = useState<BrevoVerifyResult | null>(null);
+  const [checkingLive, setCheckingLive] = useState(false);
 
   useEffect(() => {
     if (settings) setForm(settings);
@@ -107,6 +111,17 @@ export default function AdminSettings() {
   const envR2WorkerUrl = getR2UploadWorkerUrl();
   const hasImgbbEnvKey = Boolean(getImgbbApiKey());
   const brevoKeyFormat = serverEmailStatus?.keyFormat || 'missing';
+
+  const handleCheckLiveConnection = async () => {
+    setCheckingLive(true);
+    try {
+      const effectiveOverride = normalizeBrevoSenderEmail(form.brevoSenderEmail || '');
+      const result = await verifyServerEmailConnection(effectiveOverride || undefined);
+      setLiveCheck(result);
+    } finally {
+      setCheckingLive(false);
+    }
+  };
 
   const handleSendTestEmail = async () => {
     const target = (testEmailTo || user?.email || '').trim();
@@ -529,6 +544,15 @@ export default function AdminSettings() {
                 </div>
                 <button
                   type="button"
+                  disabled={checkingLive}
+                  onClick={() => void handleCheckLiveConnection()}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-slate-300 bg-white text-[#081B33] text-xs font-semibold hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${checkingLive ? 'animate-spin' : ''}`} />
+                  <span>{checkingLive ? 'Checking...' : 'Check Live Status'}</span>
+                </button>
+                <button
+                  type="button"
                   disabled={sendingTest}
                   onClick={() => void handleSendTestEmail()}
                   className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#0f2c52] disabled:opacity-60 cursor-pointer"
@@ -537,6 +561,49 @@ export default function AdminSettings() {
                   <span>{sendingTest ? 'Sending...' : 'Send Test Email'}</span>
                 </button>
               </div>
+
+              {liveCheck && (
+                <div
+                  role="status"
+                  className={`p-3 rounded-lg text-[11px] border space-y-1.5 ${
+                    liveCheck.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                    <span>
+                      {liveCheck.ok ? 'Brevo Live Connection OK' : `Brevo Diagnostic Issue (${liveCheck.code})`}
+                      {liveCheck.httpStatus ? ` · HTTP ${liveCheck.httpStatus}` : ''}
+                    </span>
+                    {typeof liveCheck.creditsRemaining === 'number' && (
+                      <span className="font-mono">Credits left: {liveCheck.creditsRemaining}</span>
+                    )}
+                  </div>
+                  <p>{liveCheck.message}</p>
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10.5px] opacity-90 font-mono">
+                    {liveCheck.outboundIp && <span>Server IPv4: {liveCheck.outboundIp}</span>}
+                    {liveCheck.activeSenderMasked && (
+                      <span>
+                        Sender: {liveCheck.activeSenderMasked} ({liveCheck.activeSenderSource === 'settings_override' ? 'Settings Override' : 'Env'})
+                      </span>
+                    )}
+                    {liveCheck.senderVerified !== null && (
+                      <span>
+                        Sender verified: {liveCheck.senderVerified && liveCheck.senderActive ? 'Yes' : 'No'}
+                      </span>
+                    )}
+                  </div>
+                  {liveCheck.verifiedSenders && liveCheck.verifiedSenders.length > 0 && liveCheck.senderVerified === false && (
+                    <p className="text-[10.5px]">
+                      Active senders in Brevo:{' '}
+                      <span className="font-mono font-semibold">
+                        {liveCheck.verifiedSenders.filter((s) => s.active).map((s) => s.email).join(', ') || 'None active'}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
 
               {testFeedback && (
                 <div

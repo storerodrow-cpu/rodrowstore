@@ -1,14 +1,16 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", "Hind Siliguri", system-ui, sans-serif;
+  --font-display: "Outfit", "Hind Siliguri", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", "Hind Siliguri", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
-  --color-rodrow-navy: #081B33;
-  --color-rodrow-navy-light: #102A4C;
-  --color-rodrow-orange: #FF5500;
-  --color-rodrow-orange-hover: #E04800;
-  --color-rodrow-amber: #FF8A00;
+  --color-rodrow-navy: #0B0F17;
+  --color-rodrow-navy-light: #161E2E;
+  --color-rodrow-chalk: #F5F4F0;
+  --color-rodrow-stone: #E8E5DF;
+  --color-rodrow-orange: #FF4500;
+  --color-rodrow-orange-hover: #DC3B00;
+  --color-rodrow-amber: #FF7A00;
 }
 
 @layer base {
@@ -16,10 +18,13 @@
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    background-color: #FFFFFF;
+    color: #0B0F17;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   .tabular-nums {

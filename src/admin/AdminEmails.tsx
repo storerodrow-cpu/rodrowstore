@@ -6,6 +6,7 @@ import {
   Eye,
   Mail,
   Monitor,
+  RefreshCw,
   Send,
   Settings as SettingsIcon,
   Smartphone,
@@ -26,6 +27,8 @@ import {
 import {
   fetchServerEmailStatus,
   sendAdminEmailViaServer,
+  verifyServerEmailConnection,
+  type BrevoVerifyResult,
   type ServerEmailStatus,
 } from '../lib/emailClient';
 import { normalizeBrevoSenderEmail } from '../lib/env';
@@ -83,16 +86,30 @@ export default function AdminEmails() {
   const [searchParams] = useSearchParams();
 
   const [serverStatus, setServerStatus] = useState<ServerEmailStatus | null>(null);
+  const [liveCheck, setLiveCheck] = useState<BrevoVerifyResult | null>(null);
+  const [checkingLive, setCheckingLive] = useState(false);
 
   useEffect(() => {
     let active = true;
-    void fetchServerEmailStatus().then((st) => {
+    void fetchServerEmailStatus(true).then((st) => {
       if (active) setServerStatus(st);
     });
     return () => {
       active = false;
     };
   }, []);
+
+  const handleRunLiveCheck = async () => {
+    setCheckingLive(true);
+    try {
+      const result = await verifyServerEmailConnection(
+        normalizeBrevoSenderEmail(settings?.brevoSenderEmail || '') || undefined,
+      );
+      setLiveCheck(result);
+    } finally {
+      setCheckingLive(false);
+    }
+  };
 
   const effectiveSenderEmail = normalizeBrevoSenderEmail(settings?.brevoSenderEmail || '');
   const effectiveSenderName = (settings?.brevoSenderName || serverStatus?.senderName || 'RODROW').trim() || 'RODROW';
@@ -378,41 +395,80 @@ export default function AdminEmails() {
       <div className="space-y-2.5">
         <div
           className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs ${
-            brevoReady
-              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-              : 'bg-amber-50 border-amber-200 text-amber-900'
+            liveCheck
+              ? liveCheck.ok
+                ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                : 'bg-rose-50 border-rose-200 text-rose-900'
+              : serverStatus?.live
+                ? serverStatus.live.ok
+                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                  : 'bg-rose-50 border-rose-200 text-rose-900'
+                : brevoReady
+                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                  : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {brevoReady ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            {(liveCheck?.ok ?? serverStatus?.live?.ok ?? brevoReady) ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
             )}
-            <span>
-              {!serverStatus ? (
-                'Checking server-side Brevo status...'
-              ) : brevoReady ? (
-                <>
-                  Server-side Brevo {serverStatus.keyFormat === 'v3_api' ? 'ready' : 'configured (verify key starts with xkeysib-)'} · Sender:{' '}
-                  <strong className="font-mono">{effectiveSenderName} &lt;{displaySenderLabel}&gt;</strong>
-                </>
-              ) : serverStatus.keyFormat === 'smtp_key' ? (
-                'Server BREVO_API_KEY is an SMTP key (xsmtpsib-...). Replace it with an API v3 key (xkeysib-...) from Brevo → SMTP & API → API Keys.'
-              ) : serverStatus.keyFormat === 'masked' ? (
-                'Server BREVO_API_KEY appears masked. Paste the full unmasked xkeysib-... key into your server environment.'
-              ) : (
-                'Server BREVO_API_KEY or BREVO_SENDER_EMAIL is missing. You can still preview all 13 templates below.'
-              )}
-            </span>
+            <div className="space-y-0.5 min-w-0">
+              <p>
+                {!serverStatus ? (
+                  'Checking server-side Brevo status...'
+                ) : liveCheck ? (
+                  liveCheck.ok ? (
+                    <>
+                      Live Brevo OK · Sender:{' '}
+                      <strong className="font-mono">{effectiveSenderName} &lt;{displaySenderLabel}&gt;</strong>
+                      {typeof liveCheck.creditsRemaining === 'number' && ` · Credits: ${liveCheck.creditsRemaining}`}
+                    </>
+                  ) : (
+                    <>
+                      <strong>Brevo live check failed ({liveCheck.code}):</strong> {liveCheck.message}
+                      {liveCheck.outboundIp ? ` (Server IPv4: ${liveCheck.outboundIp})` : ''}
+                    </>
+                  )
+                ) : serverStatus.live && !serverStatus.live.ok ? (
+                  <>
+                    <strong>Brevo rejected connection ({serverStatus.live.code}):</strong> {serverStatus.live.message}
+                    {serverStatus.live.outboundIp ? ` (Server IPv4: ${serverStatus.live.outboundIp})` : ''}
+                  </>
+                ) : brevoReady ? (
+                  <>
+                    Server-side Brevo connected · Sender:{' '}
+                    <strong className="font-mono">{effectiveSenderName} &lt;{displaySenderLabel}&gt;</strong>
+                  </>
+                ) : serverStatus.keyFormat === 'smtp_key' ? (
+                  'Server BREVO_API_KEY is an SMTP key (xsmtpsib-...). Replace it with an API v3 key (xkeysib-...) from Brevo → SMTP & API → API Keys.'
+                ) : serverStatus.keyFormat === 'masked' ? (
+                  'Server BREVO_API_KEY appears masked. Paste the full unmasked xkeysib-... key into your server environment.'
+                ) : (
+                  'Server BREVO_API_KEY or BREVO_SENDER_EMAIL is missing. You can still preview all 13 templates below.'
+                )}
+              </p>
+            </div>
           </div>
-          <Link
-            to="/admin/settings"
-            className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
-          >
-            <SettingsIcon className="w-3.5 h-3.5" />
-            <span>Email Settings</span>
-          </Link>
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              disabled={checkingLive}
+              onClick={() => void handleRunLiveCheck()}
+              className="inline-flex items-center gap-1 font-semibold px-2.5 py-1 rounded-md border border-current/25 hover:bg-black/5 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${checkingLive ? 'animate-spin' : ''}`} />
+              <span>{checkingLive ? 'Checking...' : 'Verify Live'}</span>
+            </button>
+            <Link
+              to="/admin/settings"
+              className="inline-flex items-center gap-1 font-semibold underline hover:opacity-80"
+            >
+              <SettingsIcon className="w-3.5 h-3.5" />
+              <span>Email Settings</span>
+            </Link>
+          </div>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-[11px] text-slate-600 leading-relaxed">

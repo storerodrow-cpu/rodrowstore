@@ -277,8 +277,8 @@ function resolveDefaultSiteUrl(explicitSiteUrl?: string): string {
 function resolveEmailLogoUrl(branding?: BrevoBrandingOptions): string {
   const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
   if (explicitLogo) return explicitLogo;
-  if (branding?.logoUrl?.startsWith('/')) return branding.logoUrl;
   const siteBase = resolveDefaultSiteUrl(branding?.siteUrl);
+  if (branding?.logoUrl?.startsWith('/')) return `${siteBase}${branding.logoUrl}`;
   return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
 }
 

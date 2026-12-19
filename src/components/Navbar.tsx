@@ -7,7 +7,9 @@ import { useStoreSettings } from '../hooks/useSettings';
 import { useProducts } from '../hooks/useCatalog';
 import { useAuth } from '../hooks/useAuth';
 import { COPY } from '../lib/i18n';
-import { formatNumberLocale } from '../lib/format';
+import { formatBDT, formatNumberLocale } from '../lib/format';
+import { getEffectivePrice } from '../lib/pricing';
+import { FallbackImage } from './FallbackImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
 const LOGO_URL = '/assets/aistudio/file_00000000bf4882088cee1e8f7fdd0062_688f9ab9.png';
@@ -16,10 +18,11 @@ const TRENDING_TERMS = ['Smartwatch', 'ANC Earbuds', 'Backpack', 'Linen Shirt', 
 export function Navbar() {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
   const [popping, setPopping] = useState(false);
-  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const items = useCartStore((s) => s.items);
   const lastAddedAt = useCartStore((s) => s.lastAddedAt);
@@ -50,28 +53,37 @@ export function Navbar() {
   }, [lastAddedAt]);
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
-        setSearchFocused(false);
-      }
-    };
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    if (searchOpen) {
+      const id = setTimeout(() => searchInputRef.current?.focus(), 60);
+      return () => clearTimeout(id);
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setSearchFocused(false);
+        setSearchOpen(false);
         setMobileMenuOpen(false);
       }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
     };
-    document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const suggestions = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    if (!q) return [];
+    if (!q) return products.slice(0, 4);
     return products
       .filter(
         (p) =>
@@ -80,12 +92,12 @@ export function Navbar() {
           p.categoryName.toLowerCase().includes(q) ||
           (p.brand && p.brand.toLowerCase().includes(q)),
       )
-      .slice(0, 5);
+      .slice(0, 6);
   }, [products, searchText]);
 
   const submitSearch = (term: string) => {
     const clean = term.trim();
-    setSearchFocused(false);
+    setSearchOpen(false);
     setMobileMenuOpen(false);
     if (clean) {
       addRecentSearch(clean);
@@ -103,23 +115,23 @@ export function Navbar() {
   const hasPromo = Boolean(settings?.promoBannerActive && !promoDismissed && settings.promoBannerText);
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors py-1 border-b-2 ${
+    `relative text-[12px] font-semibold uppercase tracking-[0.12em] whitespace-nowrap shrink-0 transition-colors py-1 after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[2px] after:transition-all after:duration-200 ${
       isActive
-        ? 'text-[#FF5500] border-[#FF5500]'
-        : 'text-[#081B33]/80 border-transparent hover:text-[#081B33] hover:border-slate-300'
+        ? 'text-[#0B0F17] after:w-full after:bg-[#FF4500]'
+        : 'text-[#0B0F17]/65 hover:text-[#0B0F17] after:w-0 hover:after:w-full after:bg-[#0B0F17]'
     }`;
 
   return (
     <>
       {hasPromo && (
-        <div className="bg-[#081B33] text-white text-[11.5px] py-1.5 px-4 safe-top">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-            <p className="font-medium tracking-[0.01em] leading-snug line-clamp-1">{settings?.promoBannerText}</p>
+        <div className="bg-[#0B0F17] text-white/90 text-[11px] h-9 px-4 flex items-center safe-top">
+          <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+            <p className="font-medium tracking-[0.04em] line-clamp-1">{settings?.promoBannerText}</p>
             <button
               type="button"
               onClick={dismissPromo}
               aria-label="Dismiss announcement"
-              className="text-white/70 hover:text-white w-6 h-6 flex items-center justify-center shrink-0 rounded cursor-pointer transition-colors"
+              className="text-white/60 hover:text-white w-6 h-6 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -128,136 +140,27 @@ export function Navbar() {
       )}
 
       <header
-        className={`sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 ${
-          !hasPromo ? 'safe-top' : ''
-        }`}
+        className={`sticky top-0 z-40 transition-colors duration-200 ${
+          scrolled
+            ? 'bg-white/95 backdrop-blur-md border-b border-[#E8E5DF]'
+            : 'bg-white border-b border-[#E8E5DF]'
+        } ${!hasPromo ? 'safe-top' : ''}`}
       >
-        <div className="max-w-6xl mx-auto px-4 sm:px-6">
-          <div className="h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-5">
-            <Link
-              to="/"
-              className="flex items-center shrink-0 whitespace-nowrap focus:outline-none"
-              aria-label="RODROW Home"
-            >
-              <img src={LOGO_URL} alt="RODROW" className="h-6 sm:h-7 w-auto object-contain" />
-            </Link>
-
-            {/* Desktop Inline Search */}
-            <div ref={searchBoxRef} className="hidden md:block relative flex-1 max-w-md">
-              <form onSubmit={handleSearchForm} className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchText}
-                  onFocus={() => setSearchFocused(true)}
-                  onChange={(e) => {
-                    setSearchText(e.target.value);
-                    setSearchFocused(true);
-                  }}
-                  placeholder={t.searchPlaceholder}
-                  aria-label="Search store products"
-                  className="w-full h-9 pl-9 pr-16 text-xs rounded-lg border border-slate-200 bg-slate-50 text-[#081B33] placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#081B33] transition-colors"
-                />
-                <button
-                  type="submit"
-                  className="absolute right-1 top-1 h-7 px-2.5 rounded-md bg-[#081B33] text-white text-[11px] font-semibold hover:bg-[#FF5500] transition-colors cursor-pointer"
-                >
-                  Search
-                </button>
-              </form>
-
-              {searchFocused && (
-                <div className="absolute top-11 inset-x-0 bg-white border border-slate-200 rounded-xl shadow-lg p-3 z-50 space-y-3">
-                  {searchText.trim() ? (
-                    suggestions.length > 0 ? (
-                      <div className="space-y-1">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-2">
-                          Suggestions
-                        </p>
-                        {suggestions.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              setSearchFocused(false);
-                              addRecentSearch(p.name);
-                              navigate(`/product/${p.slug}`);
-                            }}
-                            className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-slate-50 flex items-center justify-between gap-2 text-xs text-[#081B33] cursor-pointer"
-                          >
-                            <span className="truncate font-medium">
-                              {language === 'bn' && p.nameBn ? p.nameBn : p.name}
-                            </span>
-                            <span className="text-[11px] text-slate-400 shrink-0">{p.categoryName}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-500 px-2 py-1">
-                        Press Enter to search &ldquo;{searchText}&rdquo;
-                      </p>
-                    )
-                  ) : (
-                    <>
-                      {recentSearches.length > 0 && (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between px-1">
-                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                              <Clock className="w-3 h-3" /> Recent
-                            </span>
-                            <button
-                              type="button"
-                              onClick={clearRecentSearches}
-                              className="text-[11px] text-slate-400 hover:text-red-600 cursor-pointer"
-                            >
-                              Clear
-                            </button>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5 px-1">
-                            {recentSearches.map((term) => (
-                              <button
-                                key={term}
-                                type="button"
-                                onClick={() => {
-                                  setSearchText(term);
-                                  submitSearch(term);
-                                }}
-                                className="px-2.5 py-1 rounded-md bg-slate-100 text-[11px] font-medium text-[#081B33] hover:bg-slate-200 cursor-pointer"
-                              >
-                                {term}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="space-y-1.5">
-                        <span className="inline-flex items-center gap-1 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          <TrendingUp className="w-3 h-3 text-[#FF5500]" /> Trending
-                        </span>
-                        <div className="flex flex-wrap gap-1.5 px-1">
-                          {TRENDING_TERMS.map((term) => (
-                            <button
-                              key={term}
-                              type="button"
-                              onClick={() => {
-                                setSearchText(term);
-                                submitSearch(term);
-                              }}
-                              className="px-2.5 py-1 rounded-md bg-slate-50 border border-slate-200 text-[11px] font-medium text-[#081B33] hover:border-[#FF5500] hover:text-[#FF5500] cursor-pointer transition-colors"
-                            >
-                              {term}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10">
+          <div className="h-16 sm:h-[72px] grid grid-cols-12 items-center gap-3">
+            {/* Left: Brand Mark */}
+            <div className="col-span-5 lg:col-span-3 flex items-center">
+              <Link
+                to="/"
+                className="inline-flex items-center shrink-0 focus:outline-none"
+                aria-label="RODROW Home"
+              >
+                <img src={LOGO_URL} alt="RODROW" className="h-6 sm:h-7 w-auto object-contain" />
+              </Link>
             </div>
 
-            <nav className="hidden lg:flex items-center gap-5" aria-label="Main navigation">
+            {/* Center: Spacious Editorial Navigation */}
+            <nav className="hidden lg:flex lg:col-span-6 items-center justify-center gap-8" aria-label="Main navigation">
               <NavLink to="/" end className={navLinkClass}>
                 {t.home}
               </NavLink>
@@ -277,16 +180,26 @@ export function Navbar() {
               )}
             </nav>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            {/* Right: Streamlined Utilities & Bag */}
+            <div className="col-span-7 lg:col-span-3 flex items-center justify-end gap-1.5 sm:gap-2.5">
               <PWAInstallButton compact />
+
+              <button
+                type="button"
+                onClick={() => setSearchOpen((v) => !v)}
+                aria-label="Search store"
+                className="w-9 h-9 flex items-center justify-center text-[#0B0F17] hover:text-[#FF4500] transition-colors cursor-pointer"
+              >
+                {searchOpen ? <X className="w-[18px] h-[18px]" /> : <Search className="w-[18px] h-[18px]" />}
+              </button>
 
               <button
                 type="button"
                 onClick={toggleLanguage}
                 aria-label="Toggle language"
-                className="h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-[#081B33] hover:bg-slate-50 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                className="h-9 px-2 text-[11px] font-semibold tracking-[0.06em] uppercase text-[#0B0F17]/75 hover:text-[#0B0F17] inline-flex items-center gap-1 cursor-pointer transition-colors"
               >
-                <Globe className="w-3.5 h-3.5 text-[#FF5500]" />
+                <Globe className="w-3.5 h-3.5 text-[#FF4500]" />
                 <span>{language === 'en' ? 'বাং' : 'EN'}</span>
               </button>
 
@@ -295,8 +208,7 @@ export function Navbar() {
                   type="button"
                   onClick={toggleBnNumbers}
                   aria-label="Toggle Bangla numerals"
-                  title="Toggle 123 / ১২৩ numerals"
-                  className="hidden sm:inline-flex h-9 px-2 rounded-lg border border-slate-200 bg-white text-[11px] font-mono font-semibold text-[#081B33] hover:bg-slate-50 items-center cursor-pointer"
+                  className="hidden sm:inline-flex h-9 px-1.5 text-[11px] font-mono font-semibold text-[#0B0F17]/75 hover:text-[#0B0F17] items-center cursor-pointer"
                 >
                   {bnNumbers ? '১২৩' : '123'}
                 </button>
@@ -306,14 +218,14 @@ export function Navbar() {
                 type="button"
                 onClick={openDrawer}
                 aria-label={`Open shopping bag (${itemCount} items)`}
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-2 h-10 px-3.5 sm:px-4 bg-[#0B0F17] text-white text-[11px] font-semibold uppercase tracking-[0.1em] hover:bg-[#FF4500] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   popping ? 'animate-cart-pop' : ''
                 }`}
               >
-                <ShoppingBag className="w-4 h-4 text-[#FF5500]" />
+                <ShoppingBag className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{t.cart}</span>
-                <span className="tabular-nums font-mono text-[11px] bg-[#FF5500] text-white px-1.5 py-0.5 rounded leading-none">
-                  {formatNumberLocale(itemCount, bnNumbers)}
+                <span className="tabular-nums font-mono text-[11px]">
+                  ({formatNumberLocale(itemCount, bnNumbers)})
                 </span>
               </button>
 
@@ -322,55 +234,171 @@ export function Navbar() {
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                 aria-expanded={mobileMenuOpen}
-                className="lg:hidden w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 text-[#081B33] hover:bg-slate-50 cursor-pointer"
+                className="lg:hidden w-9 h-9 flex items-center justify-center text-[#0B0F17] hover:text-[#FF4500] cursor-pointer"
               >
-                {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+                {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
             </div>
           </div>
-
-          {/* Mobile Search Strip */}
-          <form onSubmit={handleSearchForm} className="md:hidden relative pb-2.5">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-[11px] pointer-events-none" />
-            <input
-              type="search"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder={t.searchPlaceholder}
-              aria-label="Search products on mobile"
-              className="w-full h-9 pl-8 pr-16 text-xs rounded-lg border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#081B33]"
-            />
-            <button
-              type="submit"
-              className="absolute right-1 top-1 h-7 px-2.5 rounded-md bg-[#081B33] text-white text-[11px] font-semibold cursor-pointer"
-            >
-              Search
-            </button>
-          </form>
         </div>
 
+        {/* Slide-down Editorial Search Panel */}
+        {searchOpen && (
+          <div className="border-t border-[#E8E5DF] bg-[#FFFFFF] shadow-xl">
+            <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-6 space-y-5">
+              <form onSubmit={handleSearchForm} className="flex items-center gap-3 border-b-2 border-[#0B0F17] pb-2.5">
+                <Search className="w-5 h-5 text-[#0B0F17]/50 shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder="Search watches, earbuds, packs, shirts..."
+                  aria-label="Search store products"
+                  className="flex-1 text-base sm:text-xl font-display font-medium text-[#0B0F17] placeholder:text-[#0B0F17]/35 bg-transparent focus:outline-none"
+                />
+                {searchText && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchText('')}
+                    className="text-xs font-medium text-[#0B0F17]/50 hover:text-[#0B0F17] cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="h-9 px-5 bg-[#0B0F17] text-white text-[11px] font-semibold uppercase tracking-[0.12em] hover:bg-[#FF4500] transition-colors cursor-pointer shrink-0"
+                >
+                  Search
+                </button>
+              </form>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-4 space-y-4">
+                  <div className="space-y-2">
+                    <p className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0B0F17]/45">
+                      <TrendingUp className="w-3.5 h-3.5 text-[#FF4500]" /> Trending Now
+                    </p>
+                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                      {TRENDING_TERMS.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => {
+                            setSearchText(term);
+                            submitSearch(term);
+                          }}
+                          className="text-[13px] font-medium text-[#0B0F17] hover:text-[#FF4500] underline-offset-4 hover:underline cursor-pointer transition-colors"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {recentSearches.length > 0 && (
+                    <div className="space-y-2 pt-3 border-t border-[#E8E5DF]">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0B0F17]/45">
+                          <Clock className="w-3.5 h-3.5" /> Recent
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearRecentSearches}
+                          className="text-[11px] text-[#0B0F17]/50 hover:text-[#FF4500] cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                        {recentSearches.map((term) => (
+                          <button
+                            key={term}
+                            type="button"
+                            onClick={() => {
+                              setSearchText(term);
+                              submitSearch(term);
+                            }}
+                            className="text-xs font-medium text-[#0B0F17]/75 hover:text-[#FF4500] cursor-pointer"
+                          >
+                            {term}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="lg:col-span-8 space-y-2.5">
+                  <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0B0F17]/45">
+                    {searchText.trim() ? `Matches for "${searchText.trim()}"` : 'Popular Picks'}
+                  </p>
+                  {suggestions.length === 0 ? (
+                    <p className="text-sm text-[#0B0F17]/55 py-4">
+                      No direct matches found. Press Enter to browse the full catalog.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                      {suggestions.slice(0, 4).map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchOpen(false);
+                            addRecentSearch(p.name);
+                            navigate(`/product/${p.slug}`);
+                          }}
+                          className="group text-left space-y-2 cursor-pointer"
+                        >
+                          <div className="aspect-[4/5] bg-[#F5F4F0] overflow-hidden">
+                            <FallbackImage
+                              src={p.images[0]}
+                              alt={p.name}
+                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          </div>
+                          <div>
+                            <p className="text-xs font-semibold text-[#0B0F17] group-hover:text-[#FF4500] line-clamp-1">
+                              {language === 'bn' && p.nameBn ? p.nameBn : p.name}
+                            </p>
+                            <p className="text-xs font-mono tabular-nums text-[#0B0F17]/65 mt-0.5">
+                              {formatBDT(getEffectivePrice(p), bnNumbers)}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile Drawer Menu */}
         {mobileMenuOpen && (
           <nav
-            className="lg:hidden border-t border-slate-200 bg-white px-4 py-2.5 flex flex-col gap-0.5"
+            className="lg:hidden border-t border-[#E8E5DF] bg-white px-5 py-4 flex flex-col divide-y divide-[#F0EEE9]"
             aria-label="Mobile navigation"
           >
-            <NavLink to="/" end onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
+            <NavLink to="/" end onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#0B0F17]">
               {t.home}
             </NavLink>
-            <NavLink to="/shop" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
+            <NavLink to="/shop" onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#0B0F17]">
               {t.shop}
             </NavLink>
-            <NavLink to="/track" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
+            <NavLink to="/track" onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#0B0F17]">
               {t.trackOrder}
             </NavLink>
-            <NavLink to="/cart" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
+            <NavLink to="/cart" onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#0B0F17]">
               {t.cart}
             </NavLink>
-            <NavLink to="/account" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#081B33] hover:bg-slate-50">
+            <NavLink to="/account" onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#0B0F17]">
               {t.account}
             </NavLink>
             {isAdmin && (
-              <NavLink to="/admin" onClick={() => setMobileMenuOpen(false)} className="h-10 flex items-center px-3 rounded-lg text-xs font-semibold text-[#FF5500] hover:bg-orange-50">
+              <NavLink to="/admin" onClick={() => setMobileMenuOpen(false)} className="h-12 flex items-center text-sm font-display font-semibold tracking-wide text-[#FF4500]">
                 Admin Console
               </NavLink>
             )}

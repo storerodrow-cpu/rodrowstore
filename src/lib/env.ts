@@ -34,12 +34,14 @@ function normalizeEnvValue(raw: unknown, envKeyName?: string): string {
 }
 
 export function normalizeBrevoApiKey(raw: unknown): string {
-  let val = normalizeEnvValue(raw, 'VITE_BREVO_API_KEY');
+  let val = normalizeEnvValue(raw, 'BREVO_API_KEY');
+  val = normalizeEnvValue(val, 'VITE_BREVO_API_KEY');
   if (!val) return '';
 
   // Strip accidental header prefixes pasted alongside key
   val = val.replace(/^(?:api-key|x-sib-api-key)\s*:\s*/i, '');
   val = val.replace(/^bearer\s+/i, '');
+  val = normalizeEnvValue(val, 'BREVO_API_KEY');
   val = normalizeEnvValue(val, 'VITE_BREVO_API_KEY');
 
   // Remove accidental spaces/newlines inside copied API keys
@@ -48,7 +50,8 @@ export function normalizeBrevoApiKey(raw: unknown): string {
 }
 
 export function normalizeBrevoSenderEmail(raw: unknown): string {
-  const val = normalizeEnvValue(raw, 'VITE_BREVO_SENDER_EMAIL');
+  let val = normalizeEnvValue(raw, 'BREVO_SENDER_EMAIL');
+  val = normalizeEnvValue(val, 'VITE_BREVO_SENDER_EMAIL');
   if (!val) return '';
   const angleMatch = val.match(/<([^<>\s]+@[^<>\s]+)>/);
   return (angleMatch ? angleMatch[1] : val).trim();
