@@ -24,6 +24,8 @@ export interface BrevoVerifyResult extends BrevoLiveStatus {
 }
 
 export interface ServerEmailStatus {
+  apiReachable: boolean;
+  hasApiKey: boolean;
   configured: boolean;
   keyFormat: BrevoKeyFormat;
   senderConfigured: boolean;
@@ -31,6 +33,7 @@ export interface ServerEmailStatus {
   senderName: string;
   deliveryMode: 'server';
   authActionMode: 'smtp_relay_required';
+  httpStatus?: number;
   live?: BrevoLiveStatus;
 }
 
@@ -51,12 +54,54 @@ export async function fetchServerEmailStatus(checkLive = false): Promise<ServerE
       method: 'GET',
       headers: { accept: 'application/json' },
     });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!res.ok || !contentType.includes('application/json')) {
+      return {
+        apiReachable: false,
+        hasApiKey: false,
+        configured: false,
+        keyFormat: 'missing',
+        senderConfigured: false,
+        senderEmailMasked: '',
+        senderName: 'RODROW',
+        deliveryMode: 'server',
+        authActionMode: 'smtp_relay_required',
+        httpStatus: res.status,
+      };
     }
-    return (await res.json()) as ServerEmailStatus;
+    const data = (await res.json()) as Partial<ServerEmailStatus>;
+    if (data.deliveryMode !== 'server') {
+      return {
+        apiReachable: false,
+        hasApiKey: false,
+        configured: false,
+        keyFormat: 'missing',
+        senderConfigured: false,
+        senderEmailMasked: '',
+        senderName: 'RODROW',
+        deliveryMode: 'server',
+        authActionMode: 'smtp_relay_required',
+        httpStatus: res.status,
+      };
+    }
+    const keyFormat = data.keyFormat || 'missing';
+    return {
+      apiReachable: true,
+      hasApiKey: Boolean(data.hasApiKey ?? (keyFormat === 'v3_api')),
+      configured: Boolean(data.configured),
+      keyFormat,
+      senderConfigured: Boolean(data.senderConfigured),
+      senderEmailMasked: data.senderEmailMasked || '',
+      senderName: data.senderName || 'RODROW',
+      deliveryMode: 'server',
+      authActionMode: 'smtp_relay_required',
+      httpStatus: res.status,
+      live: data.live,
+    };
   } catch {
     return {
+      apiReachable: false,
+      hasApiKey: false,
       configured: false,
       keyFormat: 'missing',
       senderConfigured: false,

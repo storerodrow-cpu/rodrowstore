@@ -134,17 +134,24 @@ export default function AdminSettings() {
     }
 
     const effectiveSenderEmail = normalizeBrevoSenderEmail(form.brevoSenderEmail || '');
-    if (!serverEmailStatus?.configured) {
+    if (!serverEmailStatus?.apiReachable) {
       setTestFeedback({
         kind: 'error',
-        message: 'BREVO_API_KEY is not configured in your server environment variables.',
+        message: 'Backend /api server is unreachable on this published site. Deploy with the Node server (npm run build && npm start).',
       });
       return;
     }
-    if (!effectiveSenderEmail && !serverEmailStatus?.senderConfigured) {
+    if (!serverEmailStatus.hasApiKey) {
       setTestFeedback({
         kind: 'error',
-        message: 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override before testing.',
+        message: 'BREVO_API_KEY is not configured in this published server environment. Add it in your Publish / hosting environment variables and redeploy.',
+      });
+      return;
+    }
+    if (!effectiveSenderEmail && !serverEmailStatus.senderConfigured) {
+      setTestFeedback({
+        kind: 'error',
+        message: 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override above before testing.',
       });
       return;
     }
@@ -476,6 +483,10 @@ export default function AdminSettings() {
                   <code className="font-mono">BREVO_API_KEY</code> (
                   {!serverEmailStatus ? (
                     <span className="text-slate-500">Checking...</span>
+                  ) : !serverEmailStatus.apiReachable ? (
+                    <span className="text-rose-700 font-semibold">
+                      Backend /api unreachable (static host or server offline)
+                    </span>
                   ) : brevoKeyFormat === 'v3_api' ? (
                     <span className="text-emerald-700 font-semibold">Configured · v3 API key</span>
                   ) : brevoKeyFormat === 'smtp_key' ? (
@@ -489,7 +500,7 @@ export default function AdminSettings() {
                       Configured (verify format — v3 keys start with xkeysib-)
                     </span>
                   ) : (
-                    <span className="text-slate-600">Not set — emails skipped silently</span>
+                    <span className="text-rose-700 font-semibold">Not set in this server&apos;s env vars</span>
                   )}
                   )
                 </p>

@@ -114,11 +114,9 @@ export default function AdminEmails() {
   const effectiveSenderEmail = normalizeBrevoSenderEmail(settings?.brevoSenderEmail || '');
   const effectiveSenderName = (settings?.brevoSenderName || serverStatus?.senderName || 'RODROW').trim() || 'RODROW';
   const brevoKeyInvalid = serverStatus?.keyFormat === 'smtp_key' || serverStatus?.keyFormat === 'masked';
-  const brevoReady = Boolean(
-    serverStatus?.configured &&
-      !brevoKeyInvalid &&
-      (serverStatus?.senderConfigured || effectiveSenderEmail),
-  );
+  const hasServerApiKey = Boolean(serverStatus?.apiReachable && serverStatus?.hasApiKey);
+  const hasSenderEmail = Boolean(serverStatus?.senderConfigured || effectiveSenderEmail);
+  const brevoReady = Boolean(hasServerApiKey && !brevoKeyInvalid && hasSenderEmail);
   const displaySenderLabel = effectiveSenderEmail || serverStatus?.senderEmailMasked || 'server default';
 
   const { data: customers = [] } = useQuery<UserProfile[]>({
@@ -262,7 +260,11 @@ export default function AdminEmails() {
     if (!brevoReady) {
       setManualFeedback({
         kind: 'error',
-        text: 'Server-side Brevo is not configured yet. Set BREVO_API_KEY and BREVO_SENDER_EMAIL in your server environment.',
+        text: !serverStatus?.apiReachable
+          ? 'Email backend (/api/email/send) is not reachable on this published site. Deploy with the full-stack Node server (npm run build && npm start), not static files alone.'
+          : !hasServerApiKey
+            ? 'BREVO_API_KEY is not set in this published server environment. Add BREVO_API_KEY and BREVO_SENDER_EMAIL in your Publish / hosting environment variables and redeploy.'
+            : 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override under Store Settings.',
       });
       return;
     }
@@ -318,7 +320,11 @@ export default function AdminEmails() {
     if (!brevoReady) {
       setTemplateFeedback({
         kind: 'error',
-        text: 'Set server-side BREVO_API_KEY and BREVO_SENDER_EMAIL to send live test emails.',
+        text: !serverStatus?.apiReachable
+          ? 'Email backend (/api/email/send) is not reachable on this published site. Deploy as a full-stack Node server (npm run build && npm start).'
+          : !hasServerApiKey
+            ? 'BREVO_API_KEY is missing in this published server environment. Add BREVO_API_KEY & BREVO_SENDER_EMAIL in your Publish / hosting environment variables and redeploy.'
+            : 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override under Store Settings.',
       });
       return;
     }
@@ -418,6 +424,11 @@ export default function AdminEmails() {
               <p>
                 {!serverStatus ? (
                   'Checking server-side Brevo status...'
+                ) : !serverStatus.apiReachable ? (
+                  <>
+                    <strong>Email API unreachable on this published host</strong>
+                    {serverStatus.httpStatus ? ` (HTTP ${serverStatus.httpStatus})` : ''}. Your published site is serving static files without the Node backend (<code className="font-mono">server.ts</code>). Redeploy as a full-stack Node server (<code className="font-mono">npm run build &amp;&amp; npm start</code>).
+                  </>
                 ) : liveCheck ? (
                   liveCheck.ok ? (
                     <>
@@ -431,7 +442,7 @@ export default function AdminEmails() {
                       {liveCheck.outboundIp ? ` (Server IPv4: ${liveCheck.outboundIp})` : ''}
                     </>
                   )
-                ) : serverStatus.live && !serverStatus.live.ok ? (
+                ) : serverStatus.live && !serverStatus.live.ok && !(effectiveSenderEmail && serverStatus.live.code === 'missing_sender') ? (
                   <>
                     <strong>Brevo rejected connection ({serverStatus.live.code}):</strong> {serverStatus.live.message}
                     {serverStatus.live.outboundIp ? ` (Server IPv4: ${serverStatus.live.outboundIp})` : ''}
@@ -445,8 +456,12 @@ export default function AdminEmails() {
                   'Server BREVO_API_KEY is an SMTP key (xsmtpsib-...). Replace it with an API v3 key (xkeysib-...) from Brevo → SMTP & API → API Keys.'
                 ) : serverStatus.keyFormat === 'masked' ? (
                   'Server BREVO_API_KEY appears masked. Paste the full unmasked xkeysib-... key into your server environment.'
+                ) : hasServerApiKey && !hasSenderEmail ? (
+                  'Server BREVO_API_KEY is active, but sender email is missing. Set BREVO_SENDER_EMAIL in env or enter Sender Email Override in Store Settings.'
                 ) : (
-                  'Server BREVO_API_KEY or BREVO_SENDER_EMAIL is missing. You can still preview all 13 templates below.'
+                  <>
+                    <strong>BREVO_API_KEY is missing in this published server&apos;s environment.</strong> Add <code className="font-mono">BREVO_API_KEY</code> &amp; <code className="font-mono">BREVO_SENDER_EMAIL</code> to your Publish / hosting environment variables and republish.
+                  </>
                 )}
               </p>
             </div>

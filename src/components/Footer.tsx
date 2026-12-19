@@ -44,7 +44,7 @@ export function Footer() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-12 lg:gap-8">
           {/* Brand Column */}
           <div className="lg:col-span-4 space-y-5">
-            <Link to="/" className="inline-flex items-center bg-white px-3 py-2" aria-label="RODROW Home">
+            <Link to="/" className="inline-flex items-center rounded-lg bg-white px-3 py-2" aria-label="RODROW Home">
               <img
                 src={LOGO_URL}
                 alt="RODROW"
@@ -171,7 +171,7 @@ export function Footer() {
               />
               <button
                 type="submit"
-                className="h-9 px-4 bg-[#FF4500] text-white text-[11px] font-bold uppercase tracking-[0.12em] hover:bg-[#DC3B00] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 px-4 rounded-lg bg-[#FF4500] text-white text-xs font-semibold hover:bg-[#DC3B00] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>Track</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -197,7 +197,7 @@ export function Footer() {
           <button
             type="button"
             onClick={toggleLanguage}
-            className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-white/80 hover:text-white border border-white/20 hover:border-white/50 px-3.5 py-2 transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-[0.1em] text-white/80 hover:text-white border border-white/20 hover:border-white/50 px-3.5 py-2 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Globe className="w-3.5 h-3.5 text-[#FF7A00]" />
             <span>{language === 'en' ? 'বাংলা' : 'English'}</span>

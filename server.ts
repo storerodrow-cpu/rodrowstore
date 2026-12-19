@@ -455,6 +455,8 @@ async function createServer() {
     }
 
     res.json({
+      apiReachable: true,
+      hasApiKey: Boolean(cfg.apiKey && keyValid),
       configured: Boolean(cfg.apiKey && keyValid && senderConfigured),
       keyFormat: diag.format,
       senderConfigured,

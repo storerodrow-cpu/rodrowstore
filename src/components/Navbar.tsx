@@ -124,9 +124,9 @@ export function Navbar() {
   return (
     <>
       {hasPromo && (
-        <div className="bg-[#0B0F17] text-white/90 text-[11px] h-9 px-4 flex items-center safe-top">
+        <div className="bg-[#0B0F17] text-white/90 text-[11px] h-8 px-4 flex items-center safe-top">
           <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-3">
-            <p className="font-medium tracking-[0.04em] line-clamp-1">{settings?.promoBannerText}</p>
+            <p className="font-medium tracking-[0.02em] line-clamp-1">{settings?.promoBannerText}</p>
             <button
               type="button"
               onClick={dismissPromo}
@@ -142,12 +142,12 @@ export function Navbar() {
       <header
         className={`sticky top-0 z-40 transition-colors duration-200 ${
           scrolled
-            ? 'bg-white/95 backdrop-blur-md border-b border-[#E8E5DF]'
-            : 'bg-white border-b border-[#E8E5DF]'
+            ? 'bg-white/95 backdrop-blur-md border-b border-[#EAE7E1]'
+            : 'bg-white border-b border-[#EAE7E1]'
         } ${!hasPromo ? 'safe-top' : ''}`}
       >
-        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10">
-          <div className="h-16 sm:h-[72px] grid grid-cols-12 items-center gap-3">
+        <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10">
+          <div className="h-14 sm:h-16 grid grid-cols-12 items-center gap-2 sm:gap-3">
             {/* Left: Brand Mark */}
             <div className="col-span-5 lg:col-span-3 flex items-center">
               <Link
@@ -155,7 +155,7 @@ export function Navbar() {
                 className="inline-flex items-center shrink-0 focus:outline-none"
                 aria-label="RODROW Home"
               >
-                <img src={LOGO_URL} alt="RODROW" className="h-6 sm:h-7 w-auto object-contain" />
+                <img src={LOGO_URL} alt="RODROW" className="h-5 sm:h-6 w-auto object-contain" />
               </Link>
             </div>
 
@@ -181,14 +181,16 @@ export function Navbar() {
             </nav>
 
             {/* Right: Streamlined Utilities & Bag */}
-            <div className="col-span-7 lg:col-span-3 flex items-center justify-end gap-1.5 sm:gap-2.5">
-              <PWAInstallButton compact />
+            <div className="col-span-7 lg:col-span-3 flex items-center justify-end gap-1 sm:gap-2">
+              <div className="hidden sm:flex">
+                <PWAInstallButton compact />
+              </div>
 
               <button
                 type="button"
                 onClick={() => setSearchOpen((v) => !v)}
                 aria-label="Search store"
-                className="w-9 h-9 flex items-center justify-center text-[#0B0F17] hover:text-[#FF4500] transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-lg flex items-center justify-center text-[#0B0F17] hover:bg-[#F5F4F0] hover:text-[#FF4500] transition-colors cursor-pointer"
               >
                 {searchOpen ? <X className="w-[18px] h-[18px]" /> : <Search className="w-[18px] h-[18px]" />}
               </button>
@@ -197,7 +199,7 @@ export function Navbar() {
                 type="button"
                 onClick={toggleLanguage}
                 aria-label="Toggle language"
-                className="h-9 px-2 text-[11px] font-semibold tracking-[0.06em] uppercase text-[#0B0F17]/75 hover:text-[#0B0F17] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                className="h-9 px-2 rounded-lg text-[11px] font-semibold uppercase text-[#0B0F17]/75 hover:bg-[#F5F4F0] hover:text-[#0B0F17] inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 <Globe className="w-3.5 h-3.5 text-[#FF4500]" />
                 <span>{language === 'en' ? 'বাং' : 'EN'}</span>
@@ -208,7 +210,7 @@ export function Navbar() {
                   type="button"
                   onClick={toggleBnNumbers}
                   aria-label="Toggle Bangla numerals"
-                  className="hidden sm:inline-flex h-9 px-1.5 text-[11px] font-mono font-semibold text-[#0B0F17]/75 hover:text-[#0B0F17] items-center cursor-pointer"
+                  className="hidden sm:inline-flex h-9 px-2 rounded-lg text-[11px] font-mono font-semibold text-[#0B0F17]/75 hover:bg-[#F5F4F0] hover:text-[#0B0F17] items-center cursor-pointer"
                 >
                   {bnNumbers ? '১২৩' : '123'}
                 </button>
@@ -218,7 +220,7 @@ export function Navbar() {
                 type="button"
                 onClick={openDrawer}
                 aria-label={`Open shopping bag (${itemCount} items)`}
-                className={`inline-flex items-center gap-2 h-10 px-3.5 sm:px-4 bg-[#0B0F17] text-white text-[11px] font-semibold uppercase tracking-[0.1em] hover:bg-[#FF4500] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 h-9 px-3 sm:px-3.5 rounded-lg bg-[#0B0F17] text-white text-[11px] font-semibold hover:bg-[#FF4500] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   popping ? 'animate-cart-pop' : ''
                 }`}
               >
@@ -234,7 +236,7 @@ export function Navbar() {
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
                 aria-expanded={mobileMenuOpen}
-                className="lg:hidden w-9 h-9 flex items-center justify-center text-[#0B0F17] hover:text-[#FF4500] cursor-pointer"
+                className="lg:hidden w-9 h-9 rounded-lg flex items-center justify-center text-[#0B0F17] hover:bg-[#F5F4F0] hover:text-[#FF4500] cursor-pointer"
               >
                 {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
               </button>
@@ -268,7 +270,7 @@ export function Navbar() {
                 )}
                 <button
                   type="submit"
-                  className="h-9 px-5 bg-[#0B0F17] text-white text-[11px] font-semibold uppercase tracking-[0.12em] hover:bg-[#FF4500] transition-colors cursor-pointer shrink-0"
+                  className="h-9 px-5 rounded-lg bg-[#0B0F17] text-white text-xs font-semibold hover:bg-[#FF4500] transition-colors cursor-pointer shrink-0"
                 >
                   Search
                 </button>
@@ -351,7 +353,7 @@ export function Navbar() {
                           }}
                           className="group text-left space-y-2 cursor-pointer"
                         >
-                          <div className="aspect-[4/5] bg-[#F5F4F0] overflow-hidden">
+                          <div className="aspect-[4/5] rounded-xl bg-[#F5F4F0] overflow-hidden border border-[#ECE9E2]">
                             <FallbackImage
                               src={p.images[0]}
                               alt={p.name}

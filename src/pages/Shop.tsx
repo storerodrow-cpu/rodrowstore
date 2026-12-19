@@ -207,7 +207,7 @@ export default function Shop() {
             <button
               type="button"
               onClick={() => setFilterSheetOpen(true)}
-              className="lg:hidden h-10 px-4 bg-[#0B0F17] text-white text-xs font-bold uppercase tracking-[0.1em] inline-flex items-center gap-2 shrink-0 cursor-pointer"
+              className="lg:hidden h-10 px-4 rounded-lg bg-[#0B0F17] text-white text-xs font-semibold inline-flex items-center gap-2 shrink-0 cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               <span>Filter</span>
@@ -421,29 +421,29 @@ export default function Shop() {
           </div>
 
           {isLoading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-10 sm:gap-x-6 lg:gap-x-8">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-9">
               {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div key={n} className="space-y-3">
-                  <div className="aspect-[4/5] bg-[#F5F4F0] animate-pulse" />
-                  <div className="h-3 w-1/3 bg-[#F5F4F0] animate-pulse" />
-                  <div className="h-4 w-3/4 bg-[#F5F4F0] animate-pulse" />
+                <div key={n} className="space-y-2.5">
+                  <div className="aspect-square sm:aspect-[4/5] rounded-xl bg-[#F5F4F0] animate-pulse" />
+                  <div className="h-3 w-1/3 rounded bg-[#F5F4F0] animate-pulse" />
+                  <div className="h-4 w-3/4 rounded bg-[#F5F4F0] animate-pulse" />
                 </div>
               ))}
             </div>
           ) : paginated.length === 0 ? (
-            <div className="bg-[#F5F4F0] p-12 text-center space-y-4">
+            <div className="rounded-2xl bg-[#F7F6F2] p-12 text-center space-y-4">
               <p className="font-display text-xl font-bold text-[#0B0F17]">No products match your filters</p>
               <p className="text-xs text-[#0B0F17]/60">Try clearing your search or picking another category.</p>
               <button
                 type="button"
                 onClick={resetFilters}
-                className="h-10 px-6 bg-[#0B0F17] text-white text-xs font-bold uppercase tracking-[0.12em] cursor-pointer hover:bg-[#FF4500] transition-colors"
+                className="h-10 px-6 rounded-lg bg-[#0B0F17] text-white text-xs font-semibold cursor-pointer hover:bg-[#FF4500] transition-colors"
               >
                 Reset Filters
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-10 sm:gap-x-6 lg:gap-x-8">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-9">
               {paginated.map((product) => (
                 <ProductCard key={product.id} product={product} />
               ))}
@@ -456,7 +456,7 @@ export default function Shop() {
                 type="button"
                 disabled={safePage <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="h-10 px-5 border border-[#0B0F17] text-xs font-bold uppercase tracking-[0.1em] text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+                className="h-10 px-5 rounded-lg border border-[#0B0F17] text-xs font-semibold text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
               >
                 Previous
               </button>
@@ -467,7 +467,7 @@ export default function Shop() {
                 type="button"
                 disabled={safePage >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="h-10 px-5 border border-[#0B0F17] text-xs font-bold uppercase tracking-[0.1em] text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
+                className="h-10 px-5 rounded-lg border border-[#0B0F17] text-xs font-semibold text-[#0B0F17] hover:bg-[#0B0F17] hover:text-white disabled:opacity-30 transition-colors cursor-pointer"
               >
                 Next
               </button>

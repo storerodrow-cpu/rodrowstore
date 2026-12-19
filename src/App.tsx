@@ -45,7 +45,7 @@ function RouteLoader() {
 
 function StorefrontLayout() {
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#081B33] safe-bottom pb-14 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-white text-[#0B0F17] safe-bottom pb-14 md:pb-0">
       <Navbar />
       <main className="flex-1">
         <Outlet />
