@@ -1,6 +1,12 @@
 {
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "firebase-applet-config.json"
+    }
+  },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/api/(.*)", "destination": "/api/index?__vercel_path=$1" },
+    { "source": "/sitemap.xml", "destination": "/api/index?__vercel_path=sitemap" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }
