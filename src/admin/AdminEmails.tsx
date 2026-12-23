@@ -625,10 +625,17 @@ export default function AdminEmails() {
                 {!serverStatus ? (
                   'Checking server-side Brevo status...'
                 ) : !serverStatus.apiReachable ? (
-                  <>
-                    <strong>Email API unreachable on this published host</strong>
-                    {serverStatus.httpStatus ? ` (HTTP ${serverStatus.httpStatus})` : ''}. Your published site is serving static files without the Node backend (<code className="font-mono">server.ts</code>). Redeploy as a full-stack Node server (<code className="font-mono">npm run build &amp;&amp; npm start</code>).
-                  </>
+                  serverStatus.httpStatus && serverStatus.httpStatus >= 500 ? (
+                    <>
+                      <strong>Server Email API returned HTTP {serverStatus.httpStatus}</strong>
+                      {serverStatus.serverError ? `: ${serverStatus.serverError}` : ' — check your Vercel Function Logs or redeploy the latest code.'}
+                    </>
+                  ) : (
+                    <>
+                      <strong>Email API unreachable on this published host</strong>
+                      {serverStatus.httpStatus ? ` (HTTP ${serverStatus.httpStatus})` : ''}. Your published site is serving static files without the Node backend (<code className="font-mono">server.ts</code>). Redeploy as a full-stack Node server (<code className="font-mono">npm run build &amp;&amp; npm start</code>).
+                    </>
+                  )
                 ) : liveCheck ? (
                   liveCheck.ok ? (
                     <>

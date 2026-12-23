@@ -1,6 +1,5 @@
-import 'dotenv/config';
 import dns from 'node:dns';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -18,12 +17,12 @@ import {
   sendTransactionalEmail,
   type BrevoBrandingOptions,
   type TransactionalEmailPayload,
-} from './lib/email.ts';
+} from './lib/email';
 import {
   getBrevoKeyDiagnostics,
   normalizeBrevoApiKey,
   normalizeBrevoSenderEmail,
-} from './lib/env.ts';
+} from './lib/env';
 import {
   buildPathaoOrderPayload,
   buildPathaoPricePayload,
@@ -36,7 +35,7 @@ import {
   type PathaoLiveStatusMapping,
   type PathaoStore,
   type PathaoZone,
-} from './lib/pathao.ts';
+} from './lib/pathao';
 
 const appBaseDir =
   typeof __dirname === 'string' && __dirname
@@ -72,8 +71,12 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
 
 const firebaseConfig = loadFirebaseAppletConfig();
 const firebaseProjectId =
-  firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '';
-const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId || '(default)';
+  firebaseConfig.projectId ||
+  process.env.FIREBASE_PROJECT_ID ||
+  process.env.VITE_FIREBASE_PROJECT_ID ||
+  'gen-lang-client-0462987006';
+const firestoreDatabaseId =
+  firebaseConfig.firestoreDatabaseId || 'ai-studio-ec0b6b54-065a-4bd2-8563-d7a9f8349a5e';
 
 // Initialize with projectId only — verifyIdToken() requires no IAM role or service account key.
 let adminApp: ReturnType<typeof initializeApp> | null = null;
@@ -1750,6 +1753,13 @@ export function createApiApp() {
         (r.data as { message?: string }).message || `${validPayloads.length} orders queued with Pathao Courier.`,
       ),
     });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const message = err instanceof Error ? err.message : 'Internal server error';
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, apiReachable: false, error: message });
+    }
   });
 
   return app;

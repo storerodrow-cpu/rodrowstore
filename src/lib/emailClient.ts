@@ -35,6 +35,7 @@ export interface ServerEmailStatus {
   deliveryMode: 'server';
   authActionMode: 'smtp_relay_required';
   httpStatus?: number;
+  serverError?: string;
   live?: BrevoLiveStatus;
 }
 
@@ -58,6 +59,11 @@ export async function fetchServerEmailStatus(checkLive = false): Promise<ServerE
     });
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (!res.ok || !contentType.includes('application/json')) {
+      let serverError: string | undefined;
+      if (contentType.includes('application/json')) {
+        const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+        if (errBody?.error) serverError = errBody.error;
+      }
       return {
         apiReachable: false,
         hasApiKey: false,
@@ -69,6 +75,7 @@ export async function fetchServerEmailStatus(checkLive = false): Promise<ServerE
         deliveryMode: 'server',
         authActionMode: 'smtp_relay_required',
         httpStatus: res.status,
+        ...(serverError ? { serverError } : {}),
       };
     }
     const data = (await res.json()) as Partial<ServerEmailStatus>;
