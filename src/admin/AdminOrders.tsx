@@ -952,6 +952,11 @@ export default function AdminOrders() {
                 <strong>Pathao Merchant API Ready</strong> ({pathaoStatus.mode}) · Click{' '}
                 <strong>Pathao Book</strong> on any order row to verify details &amp; dispatch.
               </span>
+            ) : !pathaoStatus.apiReachable ? (
+              <span>
+                <strong>Pathao Courier API unreachable</strong> —{' '}
+                {pathaoStatus.error || 'Backend /api endpoint is not responding on this host.'}
+              </span>
             ) : (
               <span>
                 <strong>Pathao Courier API awaiting server env vars</strong> — Add{' '}

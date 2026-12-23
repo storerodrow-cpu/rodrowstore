@@ -1,7 +1,7 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.cjs?__vercel_path=$1" },
-    { "source": "/sitemap.xml", "destination": "/api/index.cjs?__vercel_path=sitemap" },
+    { "source": "/api/(.*)", "destination": "/api/index.mjs?__vercel_path=$1" },
+    { "source": "/sitemap.xml", "destination": "/api/index.mjs?__vercel_path=sitemap" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }

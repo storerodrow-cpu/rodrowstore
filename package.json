@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "tsx server.ts",
-    "build": "vite build && esbuild src/vercelEntry.ts --bundle --platform=node --format=cjs --outfile=api/index.cjs \"--footer:js=if(module.exports&&module.exports.default){const d=module.exports.default;d.default=d;module.exports=d;}\"",
+    "build": "vite build",
     "build:apk": "vite build --mode capacitor",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
