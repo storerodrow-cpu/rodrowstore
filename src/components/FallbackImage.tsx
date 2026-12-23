@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 import { resolveCloudflareImageUrl } from '../lib/media';
 
@@ -12,6 +12,10 @@ interface FallbackImageProps {
 export function FallbackImage({ src, alt, className = '', loading = 'lazy' }: FallbackImageProps) {
   const [failed, setFailed] = useState(false);
   const resolvedSrc = resolveCloudflareImageUrl(src);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
 
   if (!resolvedSrc || failed) {
     return (
