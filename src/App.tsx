@@ -23,6 +23,7 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const TrackOrder = lazy(() => import('./pages/TrackOrder'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 const Account = lazy(() => import('./pages/Account'));
+const PolicyPage = lazy(() => import('./pages/PolicyPage'));
 const AdminRoutes =
   import.meta.env.MODE !== 'capacitor' ? lazy(() => import('./admin/AdminRoutes')) : null;
 
@@ -77,6 +78,7 @@ export default function App() {
                   <Route path="/checkout" element={<Checkout />} />
                   <Route path="/order-success/:id" element={<OrderSuccess />} />
                   <Route path="/track" element={<TrackOrder />} />
+                  <Route path="/policies/:slug" element={<PolicyPage />} />
                   <Route path="/login" element={<AuthPage />} />
                   <Route path="/register" element={<AuthPage />} />
                   <Route element={<ProtectedUserRoute />}>

@@ -187,11 +187,22 @@ function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; n
     .trim()
     .slice(0, 80) || 'RODROW';
 
+  const isUnreachableOrigin = (url: string) =>
+    /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(url) ||
+    /^https?:\/\/(?:ais-dev-|ais-pre-)[^/]+/i.test(url) ||
+    /^https?:\/\/(?:www\.)?rodrow\.com(?:\/|$)/i.test(url);
+
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000';
   const fallbackBase = `${proto}://${host}`.replace(/\/+$/, '');
-  const rawSiteUrl = (process.env.APP_URL || fallbackBase).replace(/\/+$/, '');
-  const siteUrl = /^https?:\/\/localhost(?::\d+)?$/i.test(rawSiteUrl) ? 'https://rodrow.com' : rawSiteUrl;
+  const brandingSite = typeof branding?.siteUrl === 'string' ? branding.siteUrl.trim().replace(/\/+$/, '') : '';
+  const envSite = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const candidateSites = [envSite, brandingSite, fallbackBase].filter(Boolean);
+  const siteUrl = candidateSites.find((u) => !isUnreachableOrigin(u)) || 'https://rodrowstore.vercel.app';
+  const cdnBase = (
+    (typeof branding?.cdnBase === 'string' ? branding.cdnBase.trim() : '') ||
+    (process.env.VITE_CLOUDFLARE_R2_PUBLIC_URL || '').trim()
+  ).replace(/\/+$/, '');
 
   const rawSupportEmail = typeof branding?.supportEmail === 'string' ? branding.supportEmail.trim().slice(0, 120) : '';
   const senderDomain = senderEmail.split('@')[1]?.toLowerCase() || '';
@@ -205,6 +216,8 @@ function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; n
     senderEmail,
     senderName,
     siteUrl,
+    cdnBase: /^https?:\/\//i.test(cdnBase) ? cdnBase : undefined,
+    logoUrl: typeof branding?.logoUrl === 'string' ? branding.logoUrl.trim().slice(0, 400) : undefined,
     supportPhone: typeof branding?.supportPhone === 'string' ? branding.supportPhone.slice(0, 40) : undefined,
     supportEmail,
     supportAddress: typeof branding?.supportAddress === 'string' ? branding.supportAddress.slice(0, 200) : undefined,
@@ -679,6 +692,8 @@ export function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress,
@@ -748,6 +763,8 @@ export function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress,
@@ -803,6 +820,8 @@ export function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress,
@@ -866,6 +885,8 @@ export function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress,

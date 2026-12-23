@@ -10,6 +10,7 @@ import {
   PauseCircle,
   Printer,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldCheck,
@@ -18,12 +19,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, updateDoc, writeBatch } from 'firebase/firestore';
 import { useAdminOrders } from '../hooks/useOrders';
 import { useAuth } from '../hooks/useAuth';
 import { useStoreSettings } from '../hooks/useSettings';
 import { createCustomerNotification, recordAuditLog } from '../hooks/useStoreExtras';
 import {
+  buildCustomManualEmailPayload,
   buildOrderCancelledEmailPayload,
   buildOrderConfirmationEmailPayload,
   buildOrderDeliveredEmailPayload,
@@ -61,10 +63,13 @@ import {
   type PathaoServerStatus,
 } from '../lib/pathaoClient';
 import { printPage } from '../lib/platform';
+import { normalizeBdPhone } from '../lib/pricing';
+import { buildPhoneRiskMap, getRiskBadgeClass } from '../lib/orderRisk';
+import { OrderQrCode } from '../components/OrderQrCode';
 import { useToastStore } from '../store/toastStore';
 import type { CourierProvider, Order, OrderStatus, PaymentStatus } from '../types/store';
 
-const STATUS_FILTERS: Array<'all' | OrderStatus> = [
+const STATUS_FILTERS: Array<'all' | 'returns' | OrderStatus> = [
   'all',
   'pending',
   'on_hold',
@@ -74,6 +79,7 @@ const STATUS_FILTERS: Array<'all' | OrderStatus> = [
   'out_for_delivery',
   'delivered',
   'cancelled',
+  'returns',
 ];
 
 function getStatusBadgeClasses(status: OrderStatus): string {
@@ -102,7 +108,7 @@ export default function AdminOrders() {
   const { data: settings } = useStoreSettings();
   const pushToast = useToastStore((s) => s.push);
 
-  const [filter, setFilter] = useState<'all' | OrderStatus>('all');
+  const [filter, setFilter] = useState<'all' | 'returns' | OrderStatus>('all');
   const [search, setSearch] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkStatus, setBulkStatus] = useState<OrderStatus>('confirmed');
@@ -111,6 +117,7 @@ export default function AdminOrders() {
   const [courierInput, setCourierInput] = useState<CourierProvider>('Pathao');
   const [trackingInput, setTrackingInput] = useState('');
   const [reasonInput, setReasonInput] = useState('');
+  const [cancelAsAdmin, setCancelAsAdmin] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [sendingQuickEmail, setSendingQuickEmail] = useState(false);
 
@@ -154,17 +161,26 @@ export default function AdminOrders() {
   }, [user?.uid]);
 
   const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: orders.length };
+    const counts: Record<string, number> = { all: orders.length, returns: 0 };
     for (const o of orders) {
       counts[o.status] = (counts[o.status] || 0) + 1;
+      if (o.returnStatus && o.returnStatus !== 'none') {
+        counts.returns = (counts.returns || 0) + 1;
+      }
     }
     return counts;
   }, [orders]);
 
+  const phoneRiskMap = useMemo(() => buildPhoneRiskMap(orders), [orders]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
-      if (filter !== 'all' && o.status !== filter) return false;
+      if (filter === 'returns') {
+        if (!o.returnStatus || o.returnStatus === 'none') return false;
+      } else if (filter !== 'all' && o.status !== filter) {
+        return false;
+      }
       if (!q) return true;
       return (
         o.orderNumber.toLowerCase().includes(q) ||
@@ -180,6 +196,7 @@ export default function AdminOrders() {
     setCourierInput(order.courierProvider || 'Pathao');
     setTrackingInput(order.trackingCode || '');
     setReasonInput(order.statusReason || '');
+    setCancelAsAdmin(order.cancelFault === 'admin');
     setInspectedCustomerEmail('');
     setShowPathaoBooker(openPathaoImmediately);
     setPathaoError('');
@@ -387,7 +404,8 @@ export default function AdminOrders() {
     enabled: settings?.brevoEnabled ?? true,
     senderEmail: settings?.brevoSenderEmail,
     senderName: settings?.brevoSenderName,
-    siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+    siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrowstore.vercel.app',
+    cdnBase: settings?.cloudflareCdnBase || undefined,
     supportPhone: settings?.supportPhone,
     supportEmail: settings?.supportEmail,
     supportAddress: settings?.supportAddress,
@@ -612,10 +630,15 @@ export default function AdminOrders() {
     courier?: CourierProvider,
     trackingCode?: string,
     statusReason?: string,
+    cancelFaultOverride?: 'customer' | 'admin',
   ) => {
     setUpdating(true);
     try {
       const cleanReason = (statusReason !== undefined ? statusReason : reasonInput).trim().slice(0, 300);
+      const effectiveCancelFault: 'customer' | 'admin' | undefined =
+        nextStatus === 'cancelled'
+          ? cancelFaultOverride || (cancelAsAdmin ? 'admin' : 'customer')
+          : undefined;
       const batch = writeBatch(db);
       const orderPatch: Record<string, unknown> = {
         status: nextStatus,
@@ -638,6 +661,9 @@ export default function AdminOrders() {
       if (nextStatus === 'on_hold' || nextStatus === 'cancelled' || cleanReason) {
         orderPatch.statusReason = cleanReason;
         trackPatch.statusReason = cleanReason;
+      }
+      if (effectiveCancelFault) {
+        orderPatch.cancelFault = effectiveCancelFault;
       }
 
       batch.update(doc(db, 'orders', order.id), orderPatch);
@@ -686,6 +712,7 @@ export default function AdminOrders() {
               ...(nextStatus === 'on_hold' || nextStatus === 'cancelled' || cleanReason
                 ? { statusReason: cleanReason }
                 : {}),
+              ...(effectiveCancelFault ? { cancelFault: effectiveCancelFault } : {}),
             }
           : prev,
       );
@@ -695,6 +722,52 @@ export default function AdminOrders() {
         err instanceof Error ? err.message : 'Failed to update order status. Please check permissions and retry.',
         'error',
       );
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleReturnDecision = async (order: Order, nextReturnStatus: 'approved' | 'rejected') => {
+    setUpdating(true);
+    try {
+      await updateDoc(doc(db, 'orders', order.id), {
+        returnStatus: nextReturnStatus,
+        updatedAt: serverTimestamp(),
+      });
+      await createCustomerNotification({
+        uid: order.uid,
+        orderNumber: order.orderNumber,
+        title: `Return ${nextReturnStatus} for ${order.orderNumber}`,
+        body:
+          nextReturnStatus === 'approved'
+            ? 'Our Dhaka fulfillment desk approved your return/exchange request and will contact you shortly.'
+            : 'Your return/exchange request could not be approved under our return policy. Contact support if needed.',
+      });
+      if (inspectedCustomerEmail && isDeliverableCustomerEmail(inspectedCustomerEmail)) {
+        void sendOrderEmailViaServer(
+          brevoSettingsPayload(),
+          buildCustomManualEmailPayload({
+            toEmail: inspectedCustomerEmail,
+            toName: order.customerName,
+            subject: `Return request ${nextReturnStatus}: ${order.orderNumber} | RODROW`,
+            badgeText: 'Return & Exchange Update',
+            headline: `Your return request is ${nextReturnStatus}.`,
+            message:
+              nextReturnStatus === 'approved'
+                ? `Hi ${order.customerName},\n\nYour return/exchange request for order #${order.orderNumber} has been approved. Our team will coordinate pickup or replacement within 24–48 hours.`
+                : `Hi ${order.customerName},\n\nAfter reviewing your return/exchange request for order #${order.orderNumber}, we are unable to approve it at this time. Please reach out to our support team if you have questions.`,
+            ctaLabel: 'View My Orders',
+            ctaUrl: 'https://rodrowstore.vercel.app/account',
+          }),
+        );
+      }
+      await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+      setSelectedOrder((prev) =>
+        prev && prev.id === order.id ? { ...prev, returnStatus: nextReturnStatus } : prev,
+      );
+      pushToast(`Return request ${nextReturnStatus} for ${order.orderNumber}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to update return status.', 'error');
     } finally {
       setUpdating(false);
     }
@@ -1089,6 +1162,22 @@ export default function AdminOrders() {
                     <td className="py-3 px-3">
                       <p className="font-medium text-[#081B33]">{order.customerName}</p>
                       <p className="text-[11px] font-mono text-slate-500">{order.phone} · {order.district}</p>
+                      {(() => {
+                        const risk = phoneRiskMap.get(normalizeBdPhone(order.phone));
+                        if (!risk || risk.level === 'new') return null;
+                        return (
+                          <span
+                            title={risk.reasons.join(' · ') || `${risk.deliveredCount} delivered / ${risk.cancelledCount} cancelled`}
+                            className={`mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[9.5px] font-semibold ${getRiskBadgeClass(risk.level)}`}
+                          >
+                            {risk.level === 'high' && <AlertTriangle className="w-2.5 h-2.5" />}
+                            <span>
+                              {risk.label}
+                              {risk.totalOrders > 1 ? ` (${risk.deliveredCount}✓/${risk.cancelledCount}✕)` : ''}
+                            </span>
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-3">
                       <p className="font-semibold uppercase text-[#081B33]">{order.paymentMethod}</p>
@@ -1104,6 +1193,12 @@ export default function AdminOrders() {
                       </span>
                       {order.courierProvider && (
                         <p className="text-[10px] text-slate-500">{order.courierProvider} {order.trackingCode ? `(${order.trackingCode})` : ''}</p>
+                      )}
+                      {order.returnStatus && order.returnStatus !== 'none' && (
+                        <p className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>Return: {order.returnStatus}</span>
+                        </p>
                       )}
                       {order.statusReason && (order.status === 'on_hold' || order.status === 'cancelled') && (
                         <p className="text-[10px] text-slate-500 max-w-[180px] truncate" title={order.statusReason}>
@@ -1188,22 +1283,82 @@ export default function AdminOrders() {
               </div>
             </div>
 
-            <div className="text-xs space-y-1 bg-slate-50 p-3.5 rounded-lg border border-slate-200">
-              <p className="font-semibold text-[#081B33]">
-                {selectedOrder.customerName} · <span className="font-mono">{selectedOrder.phone}</span>
-                {inspectedCustomerEmail ? ` · ${inspectedCustomerEmail}` : ''}
-              </p>
-              <p className="text-slate-600">
-                {selectedOrder.address}, {selectedOrder.upazila ? `${selectedOrder.upazila}, ` : ''}{selectedOrder.district}
-              </p>
-              {selectedOrder.trxId && (
-                <p className="text-slate-700 font-mono">
-                  {selectedOrder.paymentMethod.toUpperCase()} TrxID: <strong>{selectedOrder.trxId}</strong>
-                  {selectedOrder.senderPhone ? ` (Sender: ${selectedOrder.senderPhone})` : ''}
+            <div className="flex flex-wrap items-start justify-between gap-4 text-xs bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+              <div className="space-y-1 flex-1 min-w-[200px]">
+                <p className="font-semibold text-[#081B33]">
+                  {selectedOrder.customerName} · <span className="font-mono">{selectedOrder.phone}</span>
+                  {inspectedCustomerEmail ? ` · ${inspectedCustomerEmail}` : ''}
                 </p>
-              )}
-              {selectedOrder.note && <p className="text-slate-500 italic">Customer note: {selectedOrder.note}</p>}
+                <p className="text-slate-600">
+                  {selectedOrder.address}, {selectedOrder.upazila ? `${selectedOrder.upazila}, ` : ''}{selectedOrder.district}
+                </p>
+                {selectedOrder.trxId && (
+                  <p className="text-slate-700 font-mono">
+                    {selectedOrder.paymentMethod.toUpperCase()} TrxID: <strong>{selectedOrder.trxId}</strong>
+                    {selectedOrder.senderPhone ? ` (Sender: ${selectedOrder.senderPhone})` : ''}
+                  </p>
+                )}
+                {selectedOrder.note && <p className="text-slate-500 italic">Customer note: {selectedOrder.note}</p>}
+                {(() => {
+                  const risk = phoneRiskMap.get(normalizeBdPhone(selectedOrder.phone));
+                  if (!risk) return null;
+                  return (
+                    <div className={`mt-2 inline-flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold print:hidden ${getRiskBadgeClass(risk.level)}`}>
+                      {risk.level === 'high' && <AlertTriangle className="w-3.5 h-3.5" />}
+                      <span>COD Risk: {risk.label}</span>
+                      <span className="font-mono font-normal opacity-90">
+                        {risk.totalOrders} total · {risk.deliveredCount} delivered · {risk.cancelledCount} customer-cancelled
+                        {risk.returnCount > 0 ? ` · ${risk.returnCount} returned` : ''}
+                        {risk.adminCancelledCount > 0 ? ` · ${risk.adminCancelledCount} admin-cancelled (ignored)` : ''}
+                        {risk.successRatePct !== null ? ` (${risk.successRatePct}% success)` : ''}
+                      </span>
+                      {risk.duplicateActiveOrders >= 2 && (
+                        <span className="underline">· {risk.duplicateActiveOrders} open orders</span>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+              <OrderQrCode
+                value={`https://rodrowstore.vercel.app/track?order=${encodeURIComponent(selectedOrder.orderNumber)}`}
+                size={76}
+                label={`Track ${selectedOrder.orderNumber}`}
+              />
             </div>
+
+            {selectedOrder.returnStatus && selectedOrder.returnStatus !== 'none' && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
+                <div className="space-y-0.5">
+                  <p className="font-bold text-amber-900 flex items-center gap-1.5">
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Return / Exchange Request ({selectedOrder.returnStatus})</span>
+                  </p>
+                  {selectedOrder.returnReason && (
+                    <p className="text-amber-800">Reason: {selectedOrder.returnReason}</p>
+                  )}
+                </div>
+                {selectedOrder.returnStatus === 'requested' && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={updating}
+                      onClick={() => void handleReturnDecision(selectedOrder, 'approved')}
+                      className="h-8 px-3 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                    >
+                      Approve Return
+                    </button>
+                    <button
+                      type="button"
+                      disabled={updating}
+                      onClick={() => void handleReturnDecision(selectedOrder, 'rejected')}
+                      className="h-8 px-3 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="space-y-2 text-xs border-b border-slate-200 pb-3">
               {selectedOrder.items.map((item, i) => (
@@ -1330,6 +1485,20 @@ export default function AdminOrders() {
                 placeholder="e.g. bKash TrxID unverified, please confirm / Out of stock / Customer requested"
                 className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#FF5500]"
               />
+              <label className="flex items-start gap-2 rounded-lg bg-white border border-amber-200 px-3 py-2 text-[11px] text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={cancelAsAdmin}
+                  onChange={(e) => setCancelAsAdmin(e.target.checked)}
+                  className="mt-0.5 accent-[#FF5500]"
+                />
+                <span>
+                  <strong className="text-[#081B33]">Cancelled by Admin (do NOT affect customer risk score)</strong>
+                  <span className="block text-slate-500">
+                    Check this when you cancel on your own (stock out, test order, etc.). Leave unchecked if the customer cancelled or asked to cancel.
+                  </span>
+                </span>
+              </label>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1360,13 +1529,50 @@ export default function AdminOrders() {
                       undefined,
                       undefined,
                       reasonInput,
+                      cancelAsAdmin ? 'admin' : 'customer',
                     )
                   }
                   className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
                 >
                   <XCircle className="w-3.5 h-3.5" />
-                  <span>Cancel Order &amp; Email</span>
+                  <span>{cancelAsAdmin ? 'Cancel (Admin) & Email' : 'Cancel Order & Email'}</span>
                 </button>
+                {selectedOrder.status === 'cancelled' && (
+                  <button
+                    type="button"
+                    disabled={updating}
+                    onClick={async () => {
+                      const nextFault = selectedOrder.cancelFault === 'admin' ? 'customer' : 'admin';
+                      setUpdating(true);
+                      try {
+                        await updateDoc(doc(db, 'orders', selectedOrder.id), {
+                          cancelFault: nextFault,
+                          updatedAt: serverTimestamp(),
+                        });
+                        setCancelAsAdmin(nextFault === 'admin');
+                        setSelectedOrder((prev) =>
+                          prev && prev.id === selectedOrder.id ? { ...prev, cancelFault: nextFault } : prev,
+                        );
+                        await queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+                        pushToast(
+                          nextFault === 'admin'
+                            ? 'Marked as Admin Cancel — removed from customer risk score!'
+                            : 'Marked as Customer Fault — counted in customer risk score.',
+                          'success',
+                        );
+                      } catch {
+                        pushToast('Could not update cancel attribution.', 'error');
+                      } finally {
+                        setUpdating(false);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-[#081B33] hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    {selectedOrder.cancelFault === 'admin'
+                      ? 'Currently Exempt (Switch to Customer Fault)'
+                      : 'Exempt Past Cancel from Risk Score'}
+                  </button>
+                )}
               </div>
             </div>
 

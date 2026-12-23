@@ -93,7 +93,7 @@ service cloud.firestore {
           'pathaoCityId', 'pathaoZoneId', 'pathaoAreaId',
           'productIds', 'items', 'subtotal', 'deliveryCharge', 'codFee', 'discount', 'couponCode', 'total',
           'paymentMethod', 'paymentStatus', 'trxId', 'senderPhone', 'status',
-          'courierProvider', 'trackingCode', 'returnStatus', 'returnReason', 'statusReason', 'note',
+          'courierProvider', 'trackingCode', 'returnStatus', 'returnReason', 'cancelFault', 'statusReason', 'note',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.orderNumber)
@@ -117,6 +117,7 @@ service cloud.firestore {
         && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'upay', 'cod']
         && data.paymentStatus in ['pending', 'verified', 'failed', 'cod_due', 'refunded']
         && data.status in ['pending', 'on_hold', 'confirmed', 'packed', 'shipped', 'out_for_delivery', 'delivered', 'cancelled']
+        && (!('cancelFault' in data) || data.cancelFault in ['customer', 'admin'])
         && (!('statusReason' in data) || (data.statusReason is string && data.statusReason.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -203,6 +204,48 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAbandonedCheckout(data) {
+      return data.keys().hasAll(['customerName', 'phone', 'items', 'subtotal', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'customerName', 'phone', 'email', 'district', 'address',
+          'items', 'subtotal', 'status', 'createdAt', 'updatedAt'
+        ])
+        && (!('uid' in data) || (data.uid is string && data.uid.size() <= 128))
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100
+        && data.phone is string && data.phone.size() >= 11 && data.phone.size() <= 20 && data.phone.matches('^(\\+?88)?01[3-9][0-9]{8}$')
+        && (!('email' in data) || (data.email is string && data.email.size() <= 150))
+        && (!('district' in data) || (data.district is string && data.district.size() <= 60))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+        && data.items[0] is map && data.items[0].productId is string && data.items[0].quantity is int && data.items[0].quantity >= 1
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 10000000
+        && data.status in ['open', 'contacted', 'recovered']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStockAlert(data) {
+      return data.keys().hasAll(['productId', 'productName', 'productSlug', 'email', 'status', 'createdAt'])
+        && data.keys().hasOnly(['productId', 'productName', 'productSlug', 'variant', 'email', 'status', 'createdAt', 'notifiedAt'])
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && data.productSlug is string && data.productSlug.size() >= 1 && data.productSlug.size() <= 160
+        && (!('variant' in data) || (data.variant is string && data.variant.size() <= 80))
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.status in ['pending', 'notified']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPolicyPage(data) {
+      return data.keys().hasAll(['slug', 'title', 'contentHtml', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'title', 'titleBn', 'contentHtml', 'updatedAt'])
+        && data.slug in ['privacy-policy', 'terms', 'return-policy', 'shipping-policy']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && (!('titleBn' in data) || (data.titleBn is string && data.titleBn.size() <= 120))
+        && data.contentHtml is string && data.contentHtml.size() <= 60000
+        && data.updatedAt is timestamp;
+    }
+
     match /products/{productId} {
       allow get, list: if true;
       allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
@@ -275,7 +318,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'returnStatus', 'statusReason', 'note', 'updatedAt'
+            'status', 'paymentStatus', 'courierProvider', 'trackingCode', 'returnStatus', 'cancelFault', 'statusReason', 'note', 'updatedAt'
           ])
         ) || (
           isVerifiedUser()
@@ -285,7 +328,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            (existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelFault', 'updatedAt']) && (!('cancelFault' in incoming()) || incoming().cancelFault == 'customer')) ||
             (existing().status == 'delivered' && incoming().returnStatus == 'requested' && incoming().diff(existing()).affectedKeys().hasOnly(['returnStatus', 'returnReason', 'updatedAt']))
           )
         )
@@ -414,6 +457,56 @@ service cloud.firestore {
       allow get, list: if isAdmin();
       allow create: if isAdmin() && isValidId(logId);
       allow update, delete: if false;
+    }
+
+    match /abandonedCheckouts/{checkoutId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(checkoutId)
+        && isValidAbandonedCheckout(incoming())
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(checkoutId) && (
+        (
+          isAdmin()
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && incoming().status in ['open', 'contacted', 'recovered']
+          && incoming().updatedAt == request.time
+        ) || (
+          isSignedIn()
+          && existing().uid == request.auth.uid
+          && isValidAbandonedCheckout(incoming())
+          && incoming().uid == existing().uid
+          && incoming().status == 'open'
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if isValidId(checkoutId) && (
+        isAdmin() || (isSignedIn() && existing().uid == request.auth.uid)
+      );
+    }
+
+    match /stockAlerts/{alertId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(alertId)
+        && isValidStockAlert(incoming())
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidId(alertId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notifiedAt'])
+        && incoming().status in ['pending', 'notified'];
+      allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    match /policies/{policySlug} {
+      allow get, list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(policySlug)
+        && isValidPolicyPage(incoming())
+        && incoming().slug == policySlug
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(policySlug);
     }
   }
 }

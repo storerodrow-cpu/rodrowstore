@@ -123,6 +123,7 @@ export interface Order {
   trackingCode?: string;
   returnStatus?: 'none' | 'requested' | 'approved' | 'rejected';
   returnReason?: string;
+  cancelFault?: 'customer' | 'admin';
   statusReason?: string;
   note?: string;
   createdAt: string;
@@ -200,6 +201,13 @@ export interface HeroSlide {
   active: boolean;
 }
 
+export type BannerTemplateId =
+  | 'editorial_left'
+  | 'centered_spotlight'
+  | 'editorial_right'
+  | 'minimal_bottom'
+  | 'split_card';
+
 export interface BannerSlide {
   id: string;
   title: string;
@@ -212,6 +220,25 @@ export interface BannerSlide {
   endsAt?: string;
   active: boolean;
   sortOrder: number;
+  template?: BannerTemplateId;
+  badge?: string;
+  badgeColor?: string;
+  titleColor?: string;
+  subtitleColor?: string;
+  textAlign?: 'left' | 'center' | 'right';
+  verticalAlign?: 'top' | 'center' | 'bottom';
+  overlayColor?: string;
+  overlayOpacity?: number;
+  imagePosition?: 'left' | 'center' | 'right';
+  showPrimaryButton?: boolean;
+  ctaText?: string;
+  ctaBgColor?: string;
+  ctaTextColor?: string;
+  showSecondaryButton?: boolean;
+  secondaryCtaText?: string;
+  secondaryCtaLink?: string;
+  secondaryCtaColor?: string;
+  heightStyle?: 'compact' | 'standard' | 'tall';
 }
 
 export interface FlashSaleItem {
@@ -333,3 +360,50 @@ export interface AdminMember {
   role: AdminRole;
   createdAt?: string;
 }
+
+export interface AbandonedCheckoutItem {
+  productId: string;
+  name: string;
+  variant?: string;
+  price: number;
+  quantity: number;
+  image?: string;
+}
+
+export interface AbandonedCheckout {
+  id: string;
+  uid?: string;
+  customerName: string;
+  phone: string;
+  email?: string;
+  district?: string;
+  address?: string;
+  items: AbandonedCheckoutItem[];
+  subtotal: number;
+  status: 'open' | 'contacted' | 'recovered';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StockAlert {
+  id: string;
+  productId: string;
+  productName: string;
+  productSlug: string;
+  variant?: string;
+  email: string;
+  status: 'pending' | 'notified';
+  createdAt: string;
+  notifiedAt?: string;
+}
+
+export type PolicySlug = 'privacy-policy' | 'terms' | 'return-policy' | 'shipping-policy';
+
+export interface PolicyPageDoc {
+  slug: PolicySlug;
+  title: string;
+  titleBn?: string;
+  contentHtml: string;
+  updatedAt: string;
+}
+

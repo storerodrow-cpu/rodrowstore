@@ -208,9 +208,9 @@ describe('HTML Escaping & Email Rendering', () => {
     assert.doesNotMatch(manualMail.htmlContent, /javascript:/);
     assert.doesNotMatch(manualMail.htmlContent, /Direct Message from/i);
     assert.match(manualMail.htmlContent, /&lt;b&gt;escaped&lt;\/b&gt;/);
-    assert.match(manualMail.htmlContent, /https:\/\/rodrow\.com\/track/);
+    assert.match(manualMail.htmlContent, /https:\/\/rodrowstore\.vercel\.app\/track/);
     assert.match(manualMail.htmlContent, /storerodrow@gmail\.com/);
-    assert.match(manualMail.htmlContent, /file_00000000bf4882088cee1e8f7fdd0062_688f9ab9\.png/);
+    assert.match(manualMail.htmlContent, /https:\/\/rodrowstore\.vercel\.app\/assets\/aistudio\/file_00000000bf4882088cee1e8f7fdd0062_688f9ab9\.png/);
 
     const verifyMail = renderBrevoEmailContent(
       buildVerifyEmailPayload({
@@ -535,8 +535,8 @@ describe('Direct Brevo Transactional Email Sending', () => {
       { siteUrl: 'https://rodrow.com' },
     );
     assert.match(shipped.htmlContent, /Track Package Live/);
-    assert.match(shipped.htmlContent, /https:\/\/rodrow\.com\/track\?order=RDR-9901/);
-    assert.match(shipped.htmlContent, /https:\/\/rodrow\.com\/src\/assets\/images\/product_smartwatch_pro_1797511595020\.jpg/);
+    assert.match(shipped.htmlContent, /https:\/\/rodrowstore\.vercel\.app\/track\?order=RDR-9901/);
+    assert.match(shipped.htmlContent, /https:\/\/rodrowstore\.vercel\.app\/src\/assets\/images\/product_smartwatch_pro_1797511595020\.jpg/);
     assert.match(shipped.htmlContent, /Discount \(Coupon: EID10\)/);
     assert.match(shipped.htmlContent, /Tanvir Ahmed/);
   });

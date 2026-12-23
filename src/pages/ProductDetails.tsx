@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   ArrowLeft,
+  Bell,
   Camera,
   Check,
   Heart,
@@ -77,6 +78,17 @@ export default function ProductDetails() {
   const [questionText, setQuestionText] = useState('');
   const [submittingQuestion, setSubmittingQuestion] = useState(false);
 
+  // Back-in-stock alert state
+  const [alertEmail, setAlertEmail] = useState('');
+  const [submittingAlert, setSubmittingAlert] = useState(false);
+  const [alertSaved, setAlertSaved] = useState(false);
+
+  useEffect(() => {
+    if (user?.email && !alertEmail) {
+      setAlertEmail(user.email);
+    }
+  }, [user?.email, alertEmail]);
+
   const touchStartX = useRef<number | null>(null);
 
   useEffect(() => {
@@ -85,6 +97,7 @@ export default function ProductDetails() {
     setSelectedVariant(product?.variants?.[0]);
     setReviewError('');
     setReviewSuccess(false);
+    setAlertSaved(false);
     if (product?.id) {
       trackViewedProduct(product.id);
     }
@@ -301,6 +314,34 @@ export default function ProductDetails() {
       pushToast('Could not submit question right now', 'error');
     } finally {
       setSubmittingQuestion(false);
+    }
+  };
+
+  const handleSubscribeRestock = async (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = alertEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+      pushToast('Please enter a valid email address.', 'error');
+      return;
+    }
+    setSubmittingAlert(true);
+    try {
+      const alertId = `stk-${product.id.slice(0, 12)}-${Date.now().toString(36)}`;
+      await setDoc(doc(db, 'stockAlerts', alertId), {
+        productId: product.id,
+        productName: product.name.slice(0, 160),
+        productSlug: product.slug.slice(0, 160),
+        ...(selectedVariant ? { variant: selectedVariant.slice(0, 80) } : {}),
+        email: cleaned.slice(0, 150),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+      setAlertSaved(true);
+      pushToast('You will be emailed as soon as this item is back in stock!', 'success');
+    } catch {
+      pushToast('Could not save restock alert right now.', 'error');
+    } finally {
+      setSubmittingAlert(false);
     }
   };
 
@@ -577,6 +618,40 @@ export default function ProductDetails() {
                   Buy Now
                 </button>
               </div>
+
+              {isOutOfStock && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#081B33]">
+                    <Bell className="w-4 h-4 text-[#FF5500]" />
+                    <span>Notify Me When Back in Stock</span>
+                  </div>
+                  {alertSaved ? (
+                    <p className="text-xs text-emerald-700 font-medium flex items-center gap-1.5">
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Alert saved! We&apos;ll email you when {product.name} restocks.</span>
+                    </p>
+                  ) : (
+                    <form onSubmit={handleSubscribeRestock} className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="email"
+                        required
+                        value={alertEmail}
+                        onChange={(e) => setAlertEmail(e.target.value)}
+                        placeholder="Enter your email address"
+                        aria-label="Email for restock alert"
+                        className="flex-1 h-9 px-3 text-xs border border-amber-300 rounded-lg bg-white focus:outline-none focus:border-[#FF5500]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingAlert}
+                        className="h-9 px-4 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        {submittingAlert ? 'Saving...' : 'Notify Me'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
 
               {plainDescription && (
                 <div className="pt-2 border-t border-slate-100 space-y-1">

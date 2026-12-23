@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
 import {
   BarChart3,
+  BellRing,
   Boxes,
   ExternalLink,
   FileSpreadsheet,
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
   { to: '/admin/marketing', label: 'Flash & Banners', icon: Megaphone, end: false, minRole: 'manager' },
   { to: '/admin/coupons', label: 'Coupons', icon: TicketPercent, end: false, minRole: 'manager' },
   { to: '/admin/reviews', label: 'Reviews & Q&A', icon: MessageSquareText, end: false, minRole: 'staff' },
+  { to: '/admin/growth', label: 'Recovery & Policies', icon: BellRing, end: false, minRole: 'manager' },
   { to: '/admin/customers', label: 'Customers', icon: Users, end: false, minRole: 'manager' },
   { to: '/admin/reports', label: 'Sales Reports', icon: FileSpreadsheet, end: false, minRole: 'manager' },
   { to: '/admin/settings', label: 'Settings', icon: Settings, end: false, minRole: 'super_admin' },

@@ -166,12 +166,13 @@ export default function AdminEmails() {
 
   const emailBranding = useMemo(
     () => ({
-      siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+      siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrowstore.vercel.app',
+      cdnBase: settings?.cloudflareCdnBase || undefined,
       supportPhone: settings?.supportPhone,
       supportEmail: settings?.supportEmail,
       supportAddress: settings?.supportAddress,
     }),
-    [settings?.supportPhone, settings?.supportEmail, settings?.supportAddress],
+    [settings?.cloudflareCdnBase, settings?.supportPhone, settings?.supportEmail, settings?.supportAddress],
   );
 
   // Manual Email Composer State

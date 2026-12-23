@@ -189,7 +189,9 @@ export async function sendEmailViaServer(
     const bodyString = JSON.stringify({
       payload,
       branding: {
-        siteUrl: options?.siteUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com'),
+        siteUrl: options?.siteUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://rodrowstore.vercel.app'),
+        logoUrl: options?.logoUrl,
+        cdnBase: options?.cdnBase,
         supportPhone: options?.supportPhone,
         supportEmail: options?.supportEmail,
         supportAddress: options?.supportAddress,

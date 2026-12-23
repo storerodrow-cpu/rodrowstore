@@ -151,6 +151,26 @@ export function Footer() {
                   Sign In
                 </Link>
               </li>
+              <li>
+                <Link to="/policies/return-policy" className="hover:text-[#FF7A00] transition-colors whitespace-nowrap">
+                  Return &amp; Refund
+                </Link>
+              </li>
+              <li>
+                <Link to="/policies/shipping-policy" className="hover:text-[#FF7A00] transition-colors whitespace-nowrap">
+                  Shipping Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/policies/privacy-policy" className="hover:text-[#FF7A00] transition-colors whitespace-nowrap">
+                  Privacy Policy
+                </Link>
+              </li>
+              <li>
+                <Link to="/policies/terms" className="hover:text-[#FF7A00] transition-colors whitespace-nowrap">
+                  Terms &amp; Conditions
+                </Link>
+              </li>
             </ul>
           </div>
 

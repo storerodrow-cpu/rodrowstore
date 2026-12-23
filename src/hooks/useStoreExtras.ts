@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -19,12 +20,16 @@ import {
   INITIAL_QUESTIONS,
 } from '../lib/seedData';
 import type {
+  AbandonedCheckout,
   AdminMember,
   AuditLogEntry,
   BannerSlide,
   Coupon,
   FlashSaleItem,
+  PolicyPageDoc,
+  PolicySlug,
   ProductQuestion,
+  StockAlert,
   StockHistoryEntry,
   UserNotification,
 } from '../types/store';
@@ -80,7 +85,7 @@ export function useBanners() {
     staleTime: 60_000,
     queryFn: async () => {
       try {
-        const snap = await getDocs(query(collection(db, 'banners'), limit(20)));
+        const snap = await getDocs(query(collection(db, 'banners'), limit(100)));
         if (snap.empty) return INITIAL_BANNERS;
         return snap.docs
           .map((d) => ({ ...(d.data() as BannerSlide), id: d.id }))
@@ -271,3 +276,73 @@ export async function recordStockHistory(params: {
     // ignore
   }
 }
+
+export function usePolicyDoc(slug: PolicySlug) {
+  return useQuery<PolicyPageDoc | null>({
+    queryKey: ['policy-doc', slug],
+    staleTime: 60_000,
+    queryFn: async () => {
+      try {
+        const snap = await getDoc(doc(db, 'policies', slug));
+        if (!snap.exists()) return null;
+        const data = snap.data() as PolicyPageDoc;
+        return { ...data, slug, updatedAt: normalizeIso(data.updatedAt) };
+      } catch {
+        return null;
+      }
+    },
+  });
+}
+
+export function useAdminAbandonedCheckouts(isAdmin: boolean) {
+  return useQuery<AbandonedCheckout[]>({
+    queryKey: ['admin-abandoned-checkouts', isAdmin],
+    enabled: isAdmin,
+    staleTime: 20_000,
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'abandonedCheckouts'), orderBy('updatedAt', 'desc'), limit(100)),
+        );
+        return snap.docs.map((d) => {
+          const data = d.data() as AbandonedCheckout;
+          return {
+            ...data,
+            id: d.id,
+            createdAt: normalizeIso(data.createdAt),
+            updatedAt: normalizeIso(data.updatedAt),
+          };
+        });
+      } catch {
+        return [];
+      }
+    },
+  });
+}
+
+export function useAdminStockAlerts(isAdmin: boolean) {
+  return useQuery<StockAlert[]>({
+    queryKey: ['admin-stock-alerts', isAdmin],
+    enabled: isAdmin,
+    staleTime: 20_000,
+    queryFn: async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'stockAlerts'), orderBy('createdAt', 'desc'), limit(120)),
+        );
+        return snap.docs.map((d) => {
+          const data = d.data() as StockAlert;
+          return {
+            ...data,
+            id: d.id,
+            createdAt: normalizeIso(data.createdAt),
+            ...(data.notifiedAt ? { notifiedAt: normalizeIso(data.notifiedAt) } : {}),
+          };
+        });
+      } catch {
+        return [];
+      }
+    },
+  });
+}
+

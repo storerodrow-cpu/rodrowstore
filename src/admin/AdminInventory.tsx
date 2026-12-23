@@ -1,19 +1,23 @@
 import { useState } from 'react';
 import { Minus, Plus, History } from 'lucide-react';
-import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { useQueryClient } from '@tanstack/react-query';
 import { useProducts } from '../hooks/useCatalog';
 import { useAuth } from '../hooks/useAuth';
+import { useStoreSettings } from '../hooks/useSettings';
 import { recordAuditLog, recordStockHistory, useAdminStockHistory } from '../hooks/useStoreExtras';
 import { db } from '../lib/firebase';
+import { buildCustomManualEmailPayload } from '../lib/email';
+import { sendOrderEmailViaServer } from '../lib/emailClient';
 import { formatShortDate } from '../lib/format';
 import { useToastStore } from '../store/toastStore';
-import type { Product } from '../types/store';
+import type { Product, StockAlert } from '../types/store';
 
 export default function AdminInventory() {
   const { user, isAdmin } = useAuth();
   const queryClient = useQueryClient();
   const { data: products = [] } = useProducts(true);
+  const { data: settings } = useStoreSettings();
   const { data: history = [] } = useAdminStockHistory(isAdmin);
   const pushToast = useToastStore((s) => s.push);
 
@@ -47,6 +51,62 @@ export default function AdminInventory() {
       await queryClient.invalidateQueries({ queryKey: ['products'] });
       await queryClient.invalidateQueries({ queryKey: ['stock-history'] });
       pushToast(`Updated ${product.name} stock to ${nextStock}`, 'success');
+
+      // Auto-notify pending Back-in-Stock subscribers when item moves from 0 -> >0
+      if (product.stock <= 0 && nextStock > 0) {
+        try {
+          const alertSnap = await getDocs(
+            query(
+              collection(db, 'stockAlerts'),
+              where('productId', '==', product.id),
+              where('status', '==', 'pending'),
+              limit(25),
+            ),
+          );
+          if (!alertSnap.empty) {
+            let notifiedCount = 0;
+            const brevoCfg = {
+              enabled: settings?.brevoEnabled ?? true,
+              senderEmail: settings?.brevoSenderEmail,
+              senderName: settings?.brevoSenderName,
+              siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrowstore.vercel.app',
+              cdnBase: settings?.cloudflareCdnBase || undefined,
+              supportPhone: settings?.supportPhone,
+              supportEmail: settings?.supportEmail,
+              supportAddress: settings?.supportAddress,
+            };
+            for (const docSnap of alertSnap.docs) {
+              const al = docSnap.data() as StockAlert;
+              const res = await sendOrderEmailViaServer(
+                brevoCfg,
+                buildCustomManualEmailPayload({
+                  toEmail: al.email,
+                  toName: 'Shopper',
+                  subject: `Back in stock: ${product.name} | RODROW`,
+                  badgeText: 'Restock Alert',
+                  headline: `${product.name} is back!`,
+                  message: `Good news — ${product.name}${al.variant ? ` (${al.variant})` : ''} is now back in stock (${nextStock} available).\n\nOrder now before it sells out again.`,
+                  ctaLabel: 'Shop Now',
+                  ctaUrl: `https://rodrowstore.vercel.app/product/${encodeURIComponent(product.slug)}`,
+                }),
+              );
+              if (res.sent) {
+                await updateDoc(doc(db, 'stockAlerts', docSnap.id), {
+                  status: 'notified',
+                  notifiedAt: serverTimestamp(),
+                });
+                notifiedCount += 1;
+              }
+            }
+            if (notifiedCount > 0) {
+              await queryClient.invalidateQueries({ queryKey: ['admin-stock-alerts'] });
+              pushToast(`Sent restock alerts to ${notifiedCount} waiting shopper${notifiedCount === 1 ? '' : 's'}!`, 'success');
+            }
+          }
+        } catch {
+          // non-blocking restock alert dispatch
+        }
+      }
     } catch {
       pushToast('Failed to update stock (ensure catalog is synced to Firestore).', 'error');
     } finally {

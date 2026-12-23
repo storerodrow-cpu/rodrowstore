@@ -413,6 +413,7 @@ function mapPathaoStatusToPipeline(orderStatusSlug, orderStatus) {
 // src/lib/email.ts
 var BREVO_SMTP_ENDPOINT = "https://api.brevo.com/v3/smtp/email";
 var RODROW_EMAIL_LOGO_PATH = "/assets/aistudio/file_00000000bf4882088cee1e8f7fdd0062_688f9ab9.png";
+var RODROW_PUBLIC_STORE_URL = "https://rodrowstore.vercel.app";
 var BASIC_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 function isDeliverableCustomerEmail(email) {
   if (!email) return false;
@@ -443,31 +444,59 @@ function sanitizeHttpUrl(raw) {
   if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
   return "";
 }
+function isUnreachableEmailHost(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host.startsWith("ais-dev-") || host.startsWith("ais-pre-") || host === "rodrow.com" || host === "www.rodrow.com";
+  } catch {
+    return true;
+  }
+}
 function resolveDefaultSiteUrl(explicitSiteUrl) {
   const cleanExplicit = sanitizeHttpUrl(explicitSiteUrl).replace(/\/+$/, "");
-  if (cleanExplicit) return cleanExplicit;
-  if (typeof window !== "undefined" && window.location?.origin && /^https?:\/\//i.test(window.location.origin)) {
+  if (cleanExplicit && !isUnreachableEmailHost(cleanExplicit)) return cleanExplicit;
+  if (typeof window !== "undefined" && window.location?.origin && /^https?:\/\//i.test(window.location.origin) && !isUnreachableEmailHost(window.location.origin)) {
     return window.location.origin.replace(/\/+$/, "");
   }
-  return "https://rodrow.com";
+  return RODROW_PUBLIC_STORE_URL;
 }
 function resolveEmailLogoUrl(branding) {
-  const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
-  if (explicitLogo) return explicitLogo;
   const siteBase = resolveDefaultSiteUrl(branding?.siteUrl);
+  const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
+  if (explicitLogo) {
+    if (!isUnreachableEmailHost(explicitLogo)) return explicitLogo;
+    try {
+      const parsed = new URL(explicitLogo);
+      return `${siteBase}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
+    }
+  }
   if (branding?.logoUrl?.startsWith("/")) return `${siteBase}${branding.logoUrl}`;
   return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
 }
-function resolveEmailItemImageUrl(rawImage, siteBase) {
+function resolveEmailItemImageUrl(rawImage, siteBase, cdnBase) {
   const trimmed = (rawImage || "").trim();
   if (!trimmed || /^data:/i.test(trimmed)) return "";
-  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) {
+    if (!isUnreachableEmailHost(trimmed)) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      return `${siteBase}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return "";
+    }
+  }
   if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !/[\s"'<>]/.test(trimmed)) {
     return `${siteBase}${trimmed}`;
   }
+  const cleanCdn = sanitizeHttpUrl(cdnBase).replace(/\/+$/, "");
+  if (cleanCdn && !/[\s"'<>]/.test(trimmed)) {
+    return `${cleanCdn}/${trimmed.replace(/^\/+/, "")}`;
+  }
   return "";
 }
-function renderItemRowsHtml(items, siteBase) {
+function renderItemRowsHtml(items, siteBase, cdnBase) {
   return items.slice(0, 25).map((item, index, arr) => {
     const name = escapeHtml(item.name);
     const variant = item.variant ? `<span style="display:inline-block;margin-top:3px;padding:1px 7px;border-radius:4px;background:#F1F5F9;color:#475569;font-size:11px;font-weight:500;">${escapeHtml(item.variant)}</span>` : "";
@@ -475,7 +504,7 @@ function renderItemRowsHtml(items, siteBase) {
     const computedUnit = typeof item.unitPrice === "number" && item.unitPrice > 0 ? item.unitPrice : Math.round((Number(item.lineTotal) || 0) / qty);
     const lineTotal = formatBdtEmail(item.lineTotal);
     const borderStyle = index === arr.length - 1 ? "" : "border-bottom:1px solid #EEF2F6;";
-    const imgUrl = resolveEmailItemImageUrl(item.image, siteBase);
+    const imgUrl = resolveEmailItemImageUrl(item.image, siteBase, cdnBase);
     const initial = escapeHtml((item.name || "R").trim().charAt(0).toUpperCase() || "R");
     const thumbHtml = imgUrl ? `<img src="${escapeHtml(imgUrl)}" alt="${name}" width="54" height="54" style="display:block;width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #E2E8F0;background:#F8FAFC;" />` : `<div style="width:54px;height:54px;border-radius:8px;border:1px solid #E2E8F0;background:#F1F5F9;color:#081B33;font-size:18px;font-weight:700;line-height:54px;text-align:center;">${initial}</div>`;
     return `
@@ -669,7 +698,7 @@ function renderBrevoEmailContent(payload, senderName, branding) {
     const district = escapeHtml(payload.district || "");
     const address = escapeHtml(payload.address || "");
     const phone = escapeHtml(payload.phone || "");
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -729,7 +758,7 @@ function renderBrevoEmailContent(payload, senderName, branding) {
     const district = escapeHtml(payload.district || "");
     const address = escapeHtml(payload.address || "");
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -795,7 +824,7 @@ function renderBrevoEmailContent(payload, senderName, branding) {
     const orderNumber = escapeHtml(payload.orderNumber);
     const district = escapeHtml(payload.district || "");
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -851,7 +880,7 @@ function renderBrevoEmailContent(payload, senderName, branding) {
       payload.holdReason || "We paused dispatch briefly to double-check your payment or delivery details."
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || "+880 1700-000000");
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || "support@rodrow.com");
     const subject2 = `Quick check needed: Order ${payload.orderNumber} | ${rawBrand}`;
@@ -897,7 +926,7 @@ function renderBrevoEmailContent(payload, senderName, branding) {
       payload.cancelReason || "Cancelled per request or due to verification and stock checks."
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || "+880 1700-000000");
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || "support@rodrow.com");
     const refundNote = payload.paymentMethod !== "cod" ? "If you sent money via bKash, Nagad, Rocket, or Upay, our team will verify and return any eligible amount within 24\u201348 hours." : "Since you chose Cash on Delivery, nothing was charged.";
@@ -1219,6 +1248,7 @@ async function sendTransactionalEmail(brevoConfig, payload, options) {
   const { subject, htmlContent, textContent } = renderBrevoEmailContent(payload, senderName, {
     siteUrl: brevoConfig?.siteUrl,
     logoUrl: brevoConfig?.logoUrl,
+    cdnBase: brevoConfig?.cdnBase,
     supportPhone: brevoConfig?.supportPhone,
     supportEmail: brevoConfig?.supportEmail,
     supportAddress: brevoConfig?.supportAddress
@@ -1402,11 +1432,15 @@ function getServerBrevoConfig(req, senderOverride, branding) {
   const overrideEmail = normalizeBrevoSenderEmail(senderOverride?.email || "");
   const senderEmail = overrideEmail || envSenderEmail;
   const senderName = (senderOverride?.name || process.env.BREVO_SENDER_NAME || process.env.VITE_BREVO_SENDER_NAME || "RODROW").toString().trim().slice(0, 80) || "RODROW";
+  const isUnreachableOrigin = (url) => /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(url) || /^https?:\/\/(?:ais-dev-|ais-pre-)[^/]+/i.test(url) || /^https?:\/\/(?:www\.)?rodrow\.com(?:\/|$)/i.test(url);
   const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
   const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000";
   const fallbackBase = `${proto}://${host}`.replace(/\/+$/, "");
-  const rawSiteUrl = (process.env.APP_URL || fallbackBase).replace(/\/+$/, "");
-  const siteUrl = /^https?:\/\/localhost(?::\d+)?$/i.test(rawSiteUrl) ? "https://rodrow.com" : rawSiteUrl;
+  const brandingSite = typeof branding?.siteUrl === "string" ? branding.siteUrl.trim().replace(/\/+$/, "") : "";
+  const envSite = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  const candidateSites = [envSite, brandingSite, fallbackBase].filter(Boolean);
+  const siteUrl = candidateSites.find((u) => !isUnreachableOrigin(u)) || "https://rodrowstore.vercel.app";
+  const cdnBase = ((typeof branding?.cdnBase === "string" ? branding.cdnBase.trim() : "") || (process.env.VITE_CLOUDFLARE_R2_PUBLIC_URL || "").trim()).replace(/\/+$/, "");
   const rawSupportEmail = typeof branding?.supportEmail === "string" ? branding.supportEmail.trim().slice(0, 120) : "";
   const senderDomain = senderEmail.split("@")[1]?.toLowerCase() || "";
   const supportEmail = !rawSupportEmail || rawSupportEmail.toLowerCase() === "support@rodrow.com" && senderDomain !== "rodrow.com" ? senderEmail || rawSupportEmail || void 0 : rawSupportEmail;
@@ -1415,6 +1449,8 @@ function getServerBrevoConfig(req, senderOverride, branding) {
     senderEmail,
     senderName,
     siteUrl,
+    cdnBase: /^https?:\/\//i.test(cdnBase) ? cdnBase : void 0,
+    logoUrl: typeof branding?.logoUrl === "string" ? branding.logoUrl.trim().slice(0, 400) : void 0,
     supportPhone: typeof branding?.supportPhone === "string" ? branding.supportPhone.slice(0, 40) : void 0,
     supportEmail,
     supportAddress: typeof branding?.supportAddress === "string" ? branding.supportAddress.slice(0, 200) : void 0
@@ -1806,6 +1842,8 @@ function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress
@@ -1867,6 +1905,8 @@ function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress
@@ -1913,6 +1953,8 @@ function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress
@@ -1968,6 +2010,8 @@ function createApiApp() {
         senderEmail: cfg.senderEmail,
         senderName: cfg.senderName,
         siteUrl: cfg.siteUrl,
+        cdnBase: cfg.cdnBase,
+        logoUrl: cfg.logoUrl,
         supportPhone: cfg.supportPhone,
         supportEmail: cfg.supportEmail,
         supportAddress: cfg.supportAddress

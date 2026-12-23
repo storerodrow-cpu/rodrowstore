@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AlertCircle, Check, CheckCircle2, Copy, Lock, MapPin, ShieldCheck, Tag, Truck } from 'lucide-react';
-import { doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import { useCartStore } from '../store/cartStore';
 import { useStoreSettings } from '../hooks/useSettings';
 import { useProducts } from '../hooks/useCatalog';
@@ -82,6 +82,8 @@ export default function Checkout() {
   const [formError, setFormError] = useState('');
   const profilePrefilledRef = useRef(false);
   const errorBannerRef = useRef<HTMLDivElement | null>(null);
+  const abandonedDraftIdRef = useRef<string | null>(null);
+  const orderCompletedRef = useRef(false);
 
   const savedAddresses = profile?.savedAddresses || [];
 
@@ -274,6 +276,49 @@ export default function Checkout() {
     return calculateOrderSummary(reconciledItems, district, deliverySettings, appliedCoupon, Date.now(), paymentMethod);
   }, [reconciledItems, district, settings, appliedCoupon, paymentMethod, configuredCodFee]);
 
+  // Auto-capture abandoned checkout draft (debounced 2s, skipped once order completes)
+  useEffect(() => {
+    if (orderCompletedRef.current || submitting || reconciledItems.length === 0) return;
+    if (customerName.trim().length < 2 || !validateBdPhone(phone)) return;
+
+    const timer = window.setTimeout(() => {
+      if (orderCompletedRef.current) return;
+      const cleanPhone = normalizeBdPhone(phone);
+      const draftId = user?.uid
+        ? `abd-${user.uid.slice(0, 12)}-${cleanPhone.slice(-6)}`
+        : abandonedDraftIdRef.current || `abd-g-${Date.now().toString(36)}-${cleanPhone.slice(-4)}`;
+      if (!user?.uid && abandonedDraftIdRef.current) return; // Guests write once (updates require owner auth)
+      abandonedDraftIdRef.current = draftId;
+
+      const payload: Record<string, unknown> = {
+        customerName: customerName.trim().slice(0, 100),
+        phone: cleanPhone,
+        district: district.slice(0, 60),
+        items: reconciledItems.slice(0, 25).map((item) => ({
+          productId: item.productId,
+          name: item.name.slice(0, 120),
+          ...(item.variant ? { variant: item.variant.slice(0, 60) } : {}),
+          price: getEffectivePrice(item),
+          quantity: Math.max(1, Math.floor(item.quantity)),
+          ...(item.image ? { image: item.image.slice(0, 400) } : {}),
+        })),
+        subtotal: Math.max(0, summary.subtotal),
+        status: 'open',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (user?.uid) payload.uid = user.uid;
+      if (user?.email) payload.email = user.email.slice(0, 150);
+      if (address.trim()) payload.address = address.trim().slice(0, 300);
+
+      void setDoc(doc(db, 'abandonedCheckouts', draftId), payload).catch(() => {
+        // Non-blocking draft capture
+      });
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [customerName, phone, district, address, reconciledItems, summary.subtotal, user, submitting]);
+
   const handleApplyCoupon = async (overrideCode?: string) => {
     const code = (overrideCode ?? couponInput).trim().toUpperCase();
     if (overrideCode) setCouponInput(code);
@@ -444,6 +489,10 @@ export default function Checkout() {
       batch.set(doc(db, 'orders', orderNumber), orderPayload);
       batch.set(doc(db, 'orderTracking', orderNumber), trackingPayload);
       await batch.commit();
+      orderCompletedRef.current = true;
+      if (abandonedDraftIdRef.current && user?.uid) {
+        void deleteDoc(doc(db, 'abandonedCheckouts', abandonedDraftIdRef.current)).catch(() => {});
+      }
 
       const receiptEmail = user.email || profile?.email;
       if (receiptEmail) {
@@ -452,7 +501,8 @@ export default function Checkout() {
             enabled: settings?.brevoEnabled ?? true,
             senderEmail: settings?.brevoSenderEmail,
             senderName: settings?.brevoSenderName,
-            siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com',
+            siteUrl: typeof window !== 'undefined' ? window.location.origin : 'https://rodrowstore.vercel.app',
+            cdnBase: settings?.cloudflareCdnBase || undefined,
             supportPhone: settings?.supportPhone,
             supportEmail: settings?.supportEmail,
             supportAddress: settings?.supportAddress,

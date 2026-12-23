@@ -197,10 +197,12 @@ export type TransactionalEmailPayload =
   | TestEmailPayload;
 
 export const RODROW_EMAIL_LOGO_PATH = '/assets/aistudio/file_00000000bf4882088cee1e8f7fdd0062_688f9ab9.png';
+export const RODROW_PUBLIC_STORE_URL = 'https://rodrowstore.vercel.app';
 
 export interface BrevoBrandingOptions {
   siteUrl?: string;
   logoUrl?: string;
+  cdnBase?: string;
   supportPhone?: string;
   supportEmail?: string;
   supportAddress?: string;
@@ -260,34 +262,79 @@ function sanitizeHttpUrl(raw: string | undefined): string {
   return '';
 }
 
+function isUnreachableEmailHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.startsWith('ais-dev-') ||
+      host.startsWith('ais-pre-') ||
+      host === 'rodrow.com' ||
+      host === 'www.rodrow.com'
+    );
+  } catch {
+    return true;
+  }
+}
+
 function resolveDefaultSiteUrl(explicitSiteUrl?: string): string {
   const cleanExplicit = sanitizeHttpUrl(explicitSiteUrl).replace(/\/+$/, '');
-  if (cleanExplicit) return cleanExplicit;
-  if (typeof window !== 'undefined' && window.location?.origin && /^https?:\/\//i.test(window.location.origin)) {
+  if (cleanExplicit && !isUnreachableEmailHost(cleanExplicit)) return cleanExplicit;
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    /^https?:\/\//i.test(window.location.origin) &&
+    !isUnreachableEmailHost(window.location.origin)
+  ) {
     return window.location.origin.replace(/\/+$/, '');
   }
-  return 'https://rodrow.com';
+  return RODROW_PUBLIC_STORE_URL;
 }
 
 function resolveEmailLogoUrl(branding?: BrevoBrandingOptions): string {
-  const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
-  if (explicitLogo) return explicitLogo;
   const siteBase = resolveDefaultSiteUrl(branding?.siteUrl);
+  const explicitLogo = sanitizeHttpUrl(branding?.logoUrl);
+  if (explicitLogo) {
+    if (!isUnreachableEmailHost(explicitLogo)) return explicitLogo;
+    try {
+      const parsed = new URL(explicitLogo);
+      return `${siteBase}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
+    }
+  }
   if (branding?.logoUrl?.startsWith('/')) return `${siteBase}${branding.logoUrl}`;
   return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
 }
 
-function resolveEmailItemImageUrl(rawImage: string | undefined, siteBase: string): string {
+function resolveEmailItemImageUrl(
+  rawImage: string | undefined,
+  siteBase: string,
+  cdnBase?: string,
+): string {
   const trimmed = (rawImage || '').trim();
   if (!trimmed || /^data:/i.test(trimmed)) return '';
-  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) {
+    if (!isUnreachableEmailHost(trimmed)) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      return `${siteBase}${parsed.pathname}${parsed.search}`;
+    } catch {
+      return '';
+    }
+  }
   if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/[\s"'<>]/.test(trimmed)) {
     return `${siteBase}${trimmed}`;
+  }
+  const cleanCdn = sanitizeHttpUrl(cdnBase).replace(/\/+$/, '');
+  if (cleanCdn && !/[\s"'<>]/.test(trimmed)) {
+    return `${cleanCdn}/${trimmed.replace(/^\/+/, '')}`;
   }
   return '';
 }
 
-function renderItemRowsHtml(items: EmailOrderItemInput[], siteBase: string): string {
+function renderItemRowsHtml(items: EmailOrderItemInput[], siteBase: string, cdnBase?: string): string {
   return items
     .slice(0, 25)
     .map((item, index, arr) => {
@@ -302,7 +349,7 @@ function renderItemRowsHtml(items: EmailOrderItemInput[], siteBase: string): str
           : Math.round((Number(item.lineTotal) || 0) / qty);
       const lineTotal = formatBdtEmail(item.lineTotal);
       const borderStyle = index === arr.length - 1 ? '' : 'border-bottom:1px solid #EEF2F6;';
-      const imgUrl = resolveEmailItemImageUrl(item.image, siteBase);
+      const imgUrl = resolveEmailItemImageUrl(item.image, siteBase, cdnBase);
       const initial = escapeHtml((item.name || 'R').trim().charAt(0).toUpperCase() || 'R');
       const thumbHtml = imgUrl
         ? `<img src="${escapeHtml(imgUrl)}" alt="${name}" width="54" height="54" style="display:block;width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #E2E8F0;background:#F8FAFC;" />`
@@ -568,7 +615,7 @@ export function renderBrevoEmailContent(
     const district = escapeHtml(payload.district || '');
     const address = escapeHtml(payload.address || '');
     const phone = escapeHtml(payload.phone || '');
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -633,7 +680,7 @@ export function renderBrevoEmailContent(
     const district = escapeHtml(payload.district || '');
     const address = escapeHtml(payload.address || '');
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -708,7 +755,7 @@ export function renderBrevoEmailContent(
     const orderNumber = escapeHtml(payload.orderNumber);
     const district = escapeHtml(payload.district || '');
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const breakdownHtml = renderFinancialBreakdownHtml({
       subtotal: payload.subtotal,
       deliveryCharge: payload.deliveryCharge,
@@ -766,7 +813,7 @@ export function renderBrevoEmailContent(
       payload.holdReason || 'We paused dispatch briefly to double-check your payment or delivery details.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
 
@@ -814,7 +861,7 @@ export function renderBrevoEmailContent(
       payload.cancelReason || 'Cancelled per request or due to verification and stock checks.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase, branding?.cdnBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
     const refundNote =
@@ -1693,6 +1740,7 @@ export async function sendTransactionalEmail(
   const { subject, htmlContent, textContent } = renderBrevoEmailContent(payload, senderName, {
     siteUrl: brevoConfig?.siteUrl,
     logoUrl: brevoConfig?.logoUrl,
+    cdnBase: brevoConfig?.cdnBase,
     supportPhone: brevoConfig?.supportPhone,
     supportEmail: brevoConfig?.supportEmail,
     supportAddress: brevoConfig?.supportAddress,

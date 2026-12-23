@@ -246,6 +246,7 @@ export default function Account() {
     try {
       await updateDoc(doc(db, 'orders', order.id), {
         status: 'cancelled',
+        cancelFault: 'customer',
         updatedAt: serverTimestamp(),
       });
       await updateDoc(doc(db, 'orderTracking', order.orderNumber), {

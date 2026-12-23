@@ -19,8 +19,10 @@ import { useToastStore } from '../store/toastStore';
 import { COPY } from '../lib/i18n';
 import { ProductCard } from '../components/ProductCard';
 import { FallbackImage } from '../components/FallbackImage';
+import { HeroBannerCanvas } from '../components/HeroBannerCanvas';
 import { SeoHead } from '../components/SeoHead';
 import { formatBDT, formatNumberLocale } from '../lib/format';
+import type { BannerSlide } from '../types/store';
 
 const EDITORIAL_HERO_IMG = '/src/assets/images/hero_editorial_campaign_1797678643476.jpg';
 const LOOKBOOK_IMG = '/src/assets/images/lookbook_daily_carry_1797678644795.jpg';
@@ -60,23 +62,29 @@ export default function Home() {
   const pushToast = useToastStore((s) => s.push);
   const t = COPY[language];
 
-  const slides = useMemo(() => {
+  const slides = useMemo<Array<Partial<BannerSlide> & { id: string; title: string; image: string }>>(() => {
     const heroBanners = banners.filter((b) => b.placement === 'hero' && b.active);
     if (heroBanners.length > 0) {
       return heroBanners.map((b) => ({
-        id: b.id,
-        badge: 'Season Drop · Dhaka',
-        title: b.title,
-        subtitle: b.subtitle,
-        ctaText: 'Explore Collection',
-        image: b.image,
-        link: b.link,
+        ...b,
+        badge: b.badge ?? 'Season Drop · Dhaka',
+        ctaText: b.ctaText ?? 'Explore Collection',
+        showPrimaryButton: b.showPrimaryButton ?? true,
+        showSecondaryButton: b.showSecondaryButton ?? false,
+        secondaryCtaText: b.secondaryCtaText ?? t.trackOrder,
+        secondaryCtaLink: b.secondaryCtaLink ?? '/track',
       }));
     }
     const configured = settings?.heroSlides?.filter((s) => s.active);
     if (configured && configured.length > 0) {
       return configured.map((s) => ({
         ...s,
+        placement: 'hero' as const,
+        sortOrder: 1,
+        showPrimaryButton: true,
+        showSecondaryButton: true,
+        secondaryCtaText: t.trackOrder,
+        secondaryCtaLink: '/track',
         image:
           s.image && s.image.includes('hero_rodrow_flagship')
             ? EDITORIAL_HERO_IMG
@@ -92,11 +100,15 @@ export default function Home() {
           settings?.heroSubtitle ||
           'Curated smart wearables, active noise-cancelling audio, commuter packs, and breathable linen—shipped nationwide.',
         ctaText: settings?.heroCtaText || 'Shop Collection',
+        showPrimaryButton: true,
+        showSecondaryButton: true,
+        secondaryCtaText: t.trackOrder,
+        secondaryCtaLink: '/track',
         image: EDITORIAL_HERO_IMG,
         link: '/shop',
       },
     ];
-  }, [banners, settings]);
+  }, [banners, settings, t.trackOrder]);
 
   const [slideIndex, setSlideIndex] = useState(0);
   const [activeCategorySlug, setActiveCategorySlug] = useState<string>('all');
@@ -160,10 +172,9 @@ export default function Home() {
         canonicalPath="/"
       />
 
-      {/* 1. COMPACT 16:9 MOBILE / WIDE DESKTOP CAMPAIGN BANNER */}
+      {/* 1. CUSTOMIZABLE CAMPAIGN HERO BANNER */}
       <section className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 pt-3 sm:pt-5">
         <div
-          className="relative w-full aspect-[16/9] sm:aspect-[21/9] lg:max-h-[460px] rounded-2xl bg-[#0B0F17] text-white overflow-hidden flex items-center"
           onTouchStart={(e) => {
             touchStartX.current = e.touches[0]?.clientX ?? null;
           }}
@@ -175,73 +186,31 @@ export default function Home() {
             touchStartX.current = null;
           }}
         >
-          <FallbackImage
-            src={activeSlide.image}
-            alt={activeSlide.title}
-            loading="eager"
-            className="absolute inset-0 w-full h-full object-cover object-right"
-          />
-
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-r from-[#0B0F17]/92 via-[#0B0F17]/68 to-[#0B0F17]/15"
-          />
-
-          <div className="relative z-10 w-full px-4 sm:px-8 lg:px-12 py-4 sm:py-8">
-            <div className="max-w-[78%] sm:max-w-xl space-y-1.5 sm:space-y-4">
-              {activeSlide.badge && (
-                <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.14em] text-[#FF7A00]">
-                  {activeSlide.badge}
-                </p>
-              )}
-              <h1 className="font-display font-bold text-lg sm:text-4xl lg:text-5xl leading-[1.08] tracking-[-0.02em] text-white line-clamp-2">
-                {activeSlide.title}
-              </h1>
-              <p className="hidden sm:block text-sm lg:text-base text-white/80 leading-relaxed max-w-md line-clamp-2">
-                {activeSlide.subtitle}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-1 sm:pt-2">
-                <Link
-                  to={activeSlide.link || '/shop'}
-                  className="inline-flex items-center gap-1.5 h-8 sm:h-11 px-3.5 sm:px-6 rounded-lg bg-[#FF4500] text-white text-[11px] sm:text-xs font-semibold hover:bg-[#DC3B00] transition-colors whitespace-nowrap shrink-0"
+          <HeroBannerCanvas slide={activeSlide} loading="eager" asHeading="h1">
+            {slides.length > 1 && (
+              <div className="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 z-20 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
+                  aria-label="Previous slide"
+                  className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/45 border border-white/20 text-white flex items-center justify-center hover:bg-black/70 cursor-pointer"
                 >
-                  <span>{activeSlide.ctaText || 'Shop Now'}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </Link>
-                <Link
-                  to="/track"
-                  className="hidden sm:inline-flex items-center h-11 px-5 rounded-lg border border-white/30 text-white text-xs font-semibold hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-white/85 px-1.5">
+                  {slideIndex + 1}/{slides.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSlideIndex((i) => (i + 1) % slides.length)}
+                  aria-label="Next slide"
+                  className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/45 border border-white/20 text-white flex items-center justify-center hover:bg-black/70 cursor-pointer"
                 >
-                  {t.trackOrder}
-                </Link>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
-            </div>
-          </div>
-
-          {slides.length > 1 && (
-            <div className="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 z-10 flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
-                aria-label="Previous slide"
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/45 border border-white/20 text-white flex items-center justify-center hover:bg-black/70 cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-[10px] sm:text-[11px] font-mono tabular-nums text-white/85 px-1.5">
-                {slideIndex + 1}/{slides.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => setSlideIndex((i) => (i + 1) % slides.length)}
-                aria-label="Next slide"
-                className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-black/45 border border-white/20 text-white flex items-center justify-center hover:bg-black/70 cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+            )}
+          </HeroBannerCanvas>
         </div>
 
         {/* Compact Single-Strip Store Assurances */}
@@ -249,20 +218,26 @@ export default function Home() {
           <div className="flex items-center gap-2 min-w-0">
             <Truck className="w-3.5 h-3.5 text-[#FF4500] shrink-0" />
             <span className="truncate">
-              Dhaka {formatBDT(settings?.dhakaDeliveryCharge ?? 60, bnNumbers)} · BD {formatBDT(settings?.outsideDhakaDeliveryCharge ?? 120, bnNumbers)}
+              {language === 'bn' ? 'সারা দেশে দ্রুত ডেলিভারি' : 'Nationwide Delivery · 64 Districts'}
             </span>
           </div>
           <div className="flex items-center gap-2 min-w-0">
             <Smartphone className="w-3.5 h-3.5 text-[#FF4500] shrink-0" />
-            <span className="truncate">bKash, Nagad, Upay &amp; COD</span>
+            <span className="truncate">
+              {language === 'bn' ? 'বিকাশ, নগদ, উপায় ও COD' : 'bKash, Nagad, Upay & COD'}
+            </span>
           </div>
           <div className="hidden lg:flex items-center gap-2 min-w-0">
             <ShieldCheck className="w-3.5 h-3.5 text-[#FF4500] shrink-0" />
-            <span className="truncate">Quality Checked Before Dispatch</span>
+            <span className="truncate">
+              {language === 'bn' ? 'পাঠানোর আগে কোয়ালিটি চেক' : 'Quality Checked Before Dispatch'}
+            </span>
           </div>
           <div className="hidden lg:flex items-center gap-2 min-w-0">
             <RotateCcw className="w-3.5 h-3.5 text-[#FF4500] shrink-0" />
-            <span className="truncate">7-Day Simple Exchange</span>
+            <span className="truncate">
+              {language === 'bn' ? '৭ দিনে সহজ এক্সচেঞ্জ' : '7-Day Simple Exchange'}
+            </span>
           </div>
         </div>
       </section>
