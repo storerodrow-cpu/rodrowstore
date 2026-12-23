@@ -38,10 +38,13 @@ import {
   type PathaoZone,
 } from './lib/pathao.ts';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const appBaseDir =
+  typeof __dirname === 'string' && __dirname
+    ? __dirname
+    : typeof import.meta !== 'undefined' && typeof import.meta.url === 'string' && import.meta.url
+      ? path.dirname(fileURLToPath(import.meta.url))
+      : process.cwd();
 
-const PORT = Number(process.env.PORT) || 3000;
 const BOOTSTRAP_ADMIN_EMAIL = 'storerodrow@gmail.com';
 
 interface FirebaseAppletConfig {
@@ -51,8 +54,8 @@ interface FirebaseAppletConfig {
 
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
   const candidates = [
-    path.resolve(__dirname, 'firebase-applet-config.json'),
-    path.resolve(__dirname, '..', 'firebase-applet-config.json'),
+    path.resolve(appBaseDir, 'firebase-applet-config.json'),
+    path.resolve(appBaseDir, '..', 'firebase-applet-config.json'),
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
   ];
   for (const cfgPath of candidates) {
@@ -68,15 +71,19 @@ function loadFirebaseAppletConfig(): FirebaseAppletConfig {
 }
 
 const firebaseConfig = loadFirebaseAppletConfig();
-const firebaseProjectId = firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID || '';
+const firebaseProjectId =
+  firebaseConfig.projectId || process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '';
 const firestoreDatabaseId = firebaseConfig.firestoreDatabaseId || '(default)';
 
 // Initialize with projectId only — verifyIdToken() requires no IAM role or service account key.
-const adminApp = firebaseProjectId
-  ? getApps().length
-    ? getApp()
-    : initializeApp({ projectId: firebaseProjectId })
-  : null;
+let adminApp: ReturnType<typeof initializeApp> | null = null;
+if (firebaseProjectId) {
+  try {
+    adminApp = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
+  } catch {
+    adminApp = null;
+  }
+}
 
 function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; name?: string }, branding?: Partial<BrevoBrandingOptions>) {
   const apiKey = normalizeBrevoApiKey(process.env.BREVO_API_KEY || process.env.VITE_BREVO_API_KEY || '');

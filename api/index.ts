@@ -1,7 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createApiApp } from '../src/serverApp.ts';
 
-const app = createApiApp();
+let cachedApp: ReturnType<typeof createApiApp> | null = null;
+
+function getApp() {
+  if (!cachedApp) {
+    cachedApp = createApiApp();
+  }
+  return cachedApp;
+}
 
 export default function handler(req: IncomingMessage, res: ServerResponse) {
   const parsed = new URL(req.url || '/api/health', 'http://localhost');
@@ -24,5 +31,5 @@ export default function handler(req: IncomingMessage, res: ServerResponse) {
     req.url = `/api${parsed.pathname === '/' ? '/health' : parsed.pathname}${qs ? `?${qs}` : ''}`;
   }
 
-  return app(req as unknown as Parameters<typeof app>[0], res as unknown as Parameters<typeof app>[1]);
+  return getApp()(req as unknown as Parameters<ReturnType<typeof createApiApp>>[0], res as unknown as Parameters<ReturnType<typeof createApiApp>>[1]);
 }
