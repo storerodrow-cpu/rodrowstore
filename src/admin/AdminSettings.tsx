@@ -278,7 +278,10 @@ export default function AdminSettings() {
     if (!serverEmailStatus?.apiReachable) {
       setTestFeedback({
         kind: 'error',
-        message: 'Backend /api server is unreachable on this published site. Deploy with the Node server (npm run build && npm start).',
+        message:
+          serverEmailStatus?.httpStatus && serverEmailStatus.httpStatus >= 500
+            ? `Backend /api returned HTTP ${serverEmailStatus.httpStatus}${serverEmailStatus.serverError ? `: ${serverEmailStatus.serverError}` : '. Check Vercel Function Logs and redeploy.'}`
+            : 'Backend /api server is unreachable on this published site. Deploy with the Node server (npm run build && npm start).',
       });
       return;
     }
@@ -634,7 +637,9 @@ export default function AdminSettings() {
                     <span className="text-slate-500">Checking...</span>
                   ) : !serverEmailStatus.apiReachable ? (
                     <span className="text-rose-700 font-semibold">
-                      Backend /api unreachable (static host or server offline)
+                      {serverEmailStatus.httpStatus && serverEmailStatus.httpStatus >= 500
+                        ? `Server error HTTP ${serverEmailStatus.httpStatus}${serverEmailStatus.serverError ? `: ${serverEmailStatus.serverError}` : ''}`
+                        : 'Backend /api unreachable (static host or server offline)'}
                     </span>
                   ) : brevoKeyFormat === 'v3_api' ? (
                     <span className="text-emerald-700 font-semibold">Configured · v3 API key</span>

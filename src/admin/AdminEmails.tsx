@@ -450,12 +450,26 @@ export default function AdminEmails() {
       setManualFeedback({ kind: 'error', text: 'Optional button URL must start with https:// or http://' });
       return;
     }
-    if (!brevoReady) {
+    let latestStatus = serverStatus;
+    if (!latestStatus?.apiReachable) {
+      latestStatus = await fetchServerEmailStatus(true);
+      setServerStatus(latestStatus);
+    }
+    const latestReady = Boolean(
+      latestStatus?.apiReachable &&
+        latestStatus?.hasApiKey &&
+        latestStatus?.keyFormat !== 'smtp_key' &&
+        latestStatus?.keyFormat !== 'masked' &&
+        (latestStatus?.senderConfigured || effectiveSenderEmail),
+    );
+    if (!latestReady) {
       setManualFeedback({
         kind: 'error',
-        text: !serverStatus?.apiReachable
-          ? 'Email backend (/api/email/send) is not reachable on this published site. Deploy with the full-stack Node server (npm run build && npm start), not static files alone.'
-          : !hasServerApiKey
+        text: !latestStatus?.apiReachable
+          ? latestStatus?.httpStatus && latestStatus.httpStatus >= 500
+            ? `Email backend returned HTTP ${latestStatus.httpStatus}${latestStatus.serverError ? `: ${latestStatus.serverError}` : '. Check Vercel Function Logs and redeploy.'}`
+            : 'Email backend (/api/email/send) is not reachable on this published site. Deploy with the full-stack Node server (npm run build && npm start), not static files alone.'
+          : !latestStatus.hasApiKey
             ? 'BREVO_API_KEY is not set in this published server environment. Add BREVO_API_KEY and BREVO_SENDER_EMAIL in your Publish / hosting environment variables and redeploy.'
             : 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override under Store Settings.',
       });
@@ -510,12 +524,26 @@ export default function AdminEmails() {
       setTemplateFeedback({ kind: 'error', text: 'Enter a valid recipient email address.' });
       return;
     }
-    if (!brevoReady) {
+    let latestStatus = serverStatus;
+    if (!latestStatus?.apiReachable) {
+      latestStatus = await fetchServerEmailStatus(true);
+      setServerStatus(latestStatus);
+    }
+    const latestReady = Boolean(
+      latestStatus?.apiReachable &&
+        latestStatus?.hasApiKey &&
+        latestStatus?.keyFormat !== 'smtp_key' &&
+        latestStatus?.keyFormat !== 'masked' &&
+        (latestStatus?.senderConfigured || effectiveSenderEmail),
+    );
+    if (!latestReady) {
       setTemplateFeedback({
         kind: 'error',
-        text: !serverStatus?.apiReachable
-          ? 'Email backend (/api/email/send) is not reachable on this published site. Deploy as a full-stack Node server (npm run build && npm start).'
-          : !hasServerApiKey
+        text: !latestStatus?.apiReachable
+          ? latestStatus?.httpStatus && latestStatus.httpStatus >= 500
+            ? `Email backend returned HTTP ${latestStatus.httpStatus}${latestStatus.serverError ? `: ${latestStatus.serverError}` : '. Check Vercel Function Logs and redeploy.'}`
+            : 'Email backend (/api/email/send) is not reachable on this published site. Deploy as a full-stack Node server (npm run build && npm start).'
+          : !latestStatus.hasApiKey
             ? 'BREVO_API_KEY is missing in this published server environment. Add BREVO_API_KEY & BREVO_SENDER_EMAIL in your Publish / hosting environment variables and republish.'
             : 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override under Store Settings.',
       });
