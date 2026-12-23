@@ -63,15 +63,17 @@ export function useProducts(includeInactive = false) {
 
 export function useProductByIdOrSlug(idOrSlug: string | undefined) {
   const { data: products = [], isLoading } = useProducts(false);
+  const matchedFromCatalog = idOrSlug
+    ? products.find((p) => p.id === idOrSlug || p.slug === idOrSlug)
+    : undefined;
 
   return useQuery<Product | null>({
-    queryKey: ['product-detail', idOrSlug, products.length],
+    queryKey: ['product-detail', idOrSlug, products.length, matchedFromCatalog?.updatedAt || ''],
     enabled: Boolean(idOrSlug),
-    staleTime: 30_000,
+    staleTime: 10_000,
     queryFn: async () => {
       if (!idOrSlug) return null;
-      const found = products.find((p) => p.id === idOrSlug || p.slug === idOrSlug);
-      if (found) return found;
+      if (matchedFromCatalog) return matchedFromCatalog;
 
       try {
         const snap = await getDoc(doc(db, 'products', idOrSlug));
@@ -89,8 +91,6 @@ export function useProductByIdOrSlug(idOrSlug: string | undefined) {
       }
       return INITIAL_PRODUCTS.find((p) => p.id === idOrSlug || p.slug === idOrSlug) || null;
     },
-    initialData: isLoading
-      ? undefined
-      : products.find((p) => p.id === idOrSlug || p.slug === idOrSlug) ?? undefined,
+    initialData: isLoading ? undefined : matchedFromCatalog ?? undefined,
   });
 }

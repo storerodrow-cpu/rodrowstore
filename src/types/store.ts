@@ -103,6 +103,9 @@ export interface Order {
   district: string;
   upazila?: string;
   area?: string;
+  pathaoCityId?: number;
+  pathaoZoneId?: number;
+  pathaoAreaId?: number;
   productIds?: string[];
   items: OrderItem[];
   subtotal: number;

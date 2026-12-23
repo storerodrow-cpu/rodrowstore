@@ -44,8 +44,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function getBrevoStoreOptions() {
   try {
-    const snap = await getDoc(doc(db, 'settings', 'store'));
-    if (!snap.exists()) return { enabled: true };
+    const snap = await Promise.race([
+      getDoc(doc(db, 'settings', 'store')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (!snap || !snap.exists()) return { enabled: true };
     const data = snap.data() as Partial<StoreSettings>;
     return {
       enabled: data.brevoEnabled ?? true,
@@ -253,6 +256,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (name.trim()) {
         await updateProfile(cred.user, { displayName: name.trim() });
       }
+
+      // Start Brevo welcome email immediately in parallel with Firebase verification link
+      void (async () => {
+        const [idToken, brevoOptions] = await Promise.all([
+          cred.user.getIdToken().catch(() => ''),
+          getBrevoStoreOptions(),
+        ]);
+        await sendWelcomeEmailViaServer(
+          { ...brevoOptions, ...(idToken ? { idToken } : {}) },
+          {
+            type: 'welcome_notice',
+            toEmail: email.trim(),
+            toName: name.trim() || 'RODROW Shopper',
+          },
+        );
+      })();
+
       let verificationSent = false;
       try {
         await sendEmailVerification(cred.user);
@@ -260,16 +280,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         verificationSent = false;
       }
-
-      // Send branded RODROW welcome email via server-side Brevo (non-blocking)
-      void (async () => {
-        const brevoOptions = await getBrevoStoreOptions();
-        await sendWelcomeEmailViaServer(brevoOptions, {
-          type: 'welcome_notice',
-          toEmail: email.trim(),
-          toName: name.trim() || 'RODROW Shopper',
-        });
-      })();
 
       return { verificationSent };
     } catch (err) {

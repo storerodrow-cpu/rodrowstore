@@ -24,7 +24,10 @@ describe('Rich Text Sanitization Helpers', () => {
       sanitizeSafeCssStyle('color: #FF5500; font-size: 20px; position: fixed; background-image: url(https://evil.test/x);'),
       'color: #FF5500; font-size: 20px',
     );
-    assert.equal(sanitizeSafeCssStyle('background-color: #FEF08A; text-align: center;'), 'background-color: #FEF08A; text-align: center');
+    assert.equal(
+      sanitizeSafeCssStyle('background-color: #FEF08A; text-align: center; font-family: Georgia, serif; margin-left: 24px;'),
+      'background-color: #FEF08A; text-align: center; font-family: Georgia, serif; margin-left: 24px',
+    );
     assert.equal(sanitizeSafeCssStyle('color: expression(alert(1))'), '');
   });
 

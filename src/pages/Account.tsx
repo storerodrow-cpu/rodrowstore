@@ -5,6 +5,7 @@ import {
   Bell,
   CheckCircle2,
   Copy,
+  ExternalLink,
   Gift,
   Heart,
   KeyRound,
@@ -29,6 +30,7 @@ import { markNotificationRead, useMyNotifications } from '../hooks/useStoreExtra
 import { db } from '../lib/firebase';
 import { formatBDT, formatNumberLocale, formatShortDate } from '../lib/format';
 import { BD_DIVISIONS, getDistrictsForDivision, getUpazilasForDistrict } from '../lib/bdLocations';
+import { getPathaoPublicTrackingUrl } from '../lib/pathao';
 import { normalizeBdPhone, validateBdPhone } from '../lib/pricing';
 import { copyText } from '../lib/platform';
 import { useUiStore } from '../store/uiStore';
@@ -405,7 +407,8 @@ export default function Account() {
             <div className="space-y-0.5">
               <p className="text-xs sm:text-sm font-bold text-amber-900">Verify your email address</p>
               <p className="text-xs text-amber-800">
-                We sent a confirmation link to <strong className="font-mono">{user?.email}</strong>. Verify your inbox to place orders and sync saved addresses.
+                We sent a confirmation link to <strong className="font-mono">{user?.email}</strong>. Please check your{' '}
+                <strong>Inbox</strong> or <strong>Spam / Junk</strong> folder (ইনবক্সে না পেলে স্প্যাম ফোল্ডার চেক করুন) to verify and place orders.
               </p>
             </div>
           </div>
@@ -556,6 +559,17 @@ export default function Account() {
                         <RotateCcw className="w-3 h-3" />
                         <span>Request Return</span>
                       </button>
+                    )}
+                    {order.courierProvider === 'Pathao' && order.trackingCode && (
+                      <a
+                        href={getPathaoPublicTrackingUrl(order.trackingCode)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#FF5500]/40 bg-white text-[#FF5500] font-semibold hover:bg-orange-50"
+                      >
+                        <span>Track via Pathao</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                     )}
                     <Link
                       to={`/track?order=${encodeURIComponent(order.orderNumber)}`}

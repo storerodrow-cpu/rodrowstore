@@ -24,6 +24,19 @@ import {
   normalizeBrevoApiKey,
   normalizeBrevoSenderEmail,
 } from './src/lib/env.ts';
+import {
+  buildPathaoOrderPayload,
+  buildPathaoPricePayload,
+  buildPathaoStorePayload,
+  isValidPathaoConsignmentId,
+  mapPathaoStatusToPipeline,
+  resolvePathaoBaseUrl,
+  type PathaoArea,
+  type PathaoCity,
+  type PathaoLiveStatusMapping,
+  type PathaoStore,
+  type PathaoZone,
+} from './src/lib/pathao.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,7 +90,15 @@ function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; n
   const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
   const host = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000';
   const fallbackBase = `${proto}://${host}`.replace(/\/+$/, '');
-  const siteUrl = (process.env.APP_URL || branding?.siteUrl || fallbackBase).replace(/\/+$/, '');
+  const rawSiteUrl = (process.env.APP_URL || fallbackBase).replace(/\/+$/, '');
+  const siteUrl = /^https?:\/\/localhost(?::\d+)?$/i.test(rawSiteUrl) ? 'https://rodrow.com' : rawSiteUrl;
+
+  const rawSupportEmail = typeof branding?.supportEmail === 'string' ? branding.supportEmail.trim().slice(0, 120) : '';
+  const senderDomain = senderEmail.split('@')[1]?.toLowerCase() || '';
+  const supportEmail =
+    !rawSupportEmail || (rawSupportEmail.toLowerCase() === 'support@rodrow.com' && senderDomain !== 'rodrow.com')
+      ? senderEmail || rawSupportEmail || undefined
+      : rawSupportEmail;
 
   return {
     apiKey,
@@ -85,7 +106,7 @@ function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; n
     senderName,
     siteUrl,
     supportPhone: typeof branding?.supportPhone === 'string' ? branding.supportPhone.slice(0, 40) : undefined,
-    supportEmail: typeof branding?.supportEmail === 'string' ? branding.supportEmail.slice(0, 120) : undefined,
+    supportEmail,
     supportAddress: typeof branding?.supportAddress === 'string' ? branding.supportAddress.slice(0, 200) : undefined,
   };
 }
@@ -233,6 +254,7 @@ async function createServer() {
     senderConfigured: boolean;
     senderVerified: boolean | null;
     senderActive?: boolean | null;
+    freeWebmailSender?: boolean;
     verifiedSenders?: Array<{ email: string; name: string; active: boolean }>;
     creditsRemaining?: number | null;
   }
@@ -398,6 +420,11 @@ async function createServer() {
         message = 'Connected to Brevo, but daily/plan send credits are exhausted.';
       }
 
+      const senderDomain = cfg.senderEmail.trim().toLowerCase().split('@')[1] || '';
+      const freeWebmailSender = ['gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com'].includes(
+        senderDomain,
+      );
+
       const result: BrevoLiveCheck = {
         checkedAt: new Date().toISOString(),
         ok: ok && !(sendCredits !== null && sendCredits <= 0),
@@ -408,6 +435,7 @@ async function createServer() {
         senderConfigured,
         senderVerified,
         senderActive,
+        freeWebmailSender,
         verifiedSenders,
         creditsRemaining: sendCredits,
       };
@@ -451,6 +479,7 @@ async function createServer() {
         senderConfigured: full.senderConfigured,
         senderVerified: full.senderVerified,
         senderActive: full.senderActive,
+        freeWebmailSender: full.freeWebmailSender,
       };
     }
 
@@ -786,6 +815,918 @@ async function createServer() {
       trxId,
       method,
       verificationMode: 'manual_queue',
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Pathao Courier Merchant API v1 (Admin-only, Manual Booking After Order Review)
+  // Checkout NEVER auto-books parcels; admins trigger booking explicitly from AdminOrders.
+  // ---------------------------------------------------------------------------
+  interface PathaoTokenCache {
+    accessToken: string;
+    refreshToken?: string;
+    expiresAt: number;
+    cacheKey: string;
+  }
+
+  let pathaoTokenCache: PathaoTokenCache | null = null;
+  let pathaoCitiesCache: { at: number; mode: string; data: PathaoCity[] } | null = null;
+  let pathaoStoresCache: { at: number; mode: string; data: PathaoStore[] } | null = null;
+  const pathaoZonesCache = new Map<string, { at: number; data: PathaoZone[] }>();
+  const pathaoAreasCache = new Map<string, { at: number; data: PathaoArea[] }>();
+  const pathaoTrackCache = new Map<
+    string,
+    {
+      at: number;
+      payload: {
+        consignmentId: string;
+        orderStatus?: string;
+        orderStatusSlug?: string;
+        updatedAt?: string;
+        mapped: PathaoLiveStatusMapping;
+      };
+    }
+  >();
+
+  function getServerPathaoConfig() {
+    const rawBaseUrl = process.env.PATHAO_BASE_URL || '';
+    const resolvedBase = resolvePathaoBaseUrl(rawBaseUrl);
+    const clientId = (process.env.PATHAO_CLIENT_ID || '').trim();
+    const clientSecret = (process.env.PATHAO_CLIENT_SECRET || '').trim();
+    const username = (process.env.PATHAO_USERNAME || '').trim();
+    const password = (process.env.PATHAO_PASSWORD || '').trim();
+    const rawStoreId = (process.env.PATHAO_STORE_ID || '').trim();
+    const parsedStoreId = /^\d+$/.test(rawStoreId) ? Number(rawStoreId) : null;
+
+    const hasClientId = Boolean(clientId);
+    const hasClientSecret = Boolean(clientSecret);
+    const hasUsername = Boolean(username);
+    const hasPassword = Boolean(password);
+    const hasStoreId = Boolean(parsedStoreId && parsedStoreId > 0);
+    const configured = resolvedBase.valid && hasClientId && hasClientSecret && hasUsername && hasPassword;
+
+    return {
+      baseUrl: resolvedBase.baseUrl,
+      mode: resolvedBase.mode,
+      baseUrlValid: resolvedBase.valid,
+      clientId,
+      clientSecret,
+      username,
+      password,
+      defaultStoreId: parsedStoreId,
+      hasClientId,
+      hasClientSecret,
+      hasUsername,
+      hasPassword,
+      hasStoreId,
+      configured,
+    };
+  }
+
+  async function requireVerifiedAdmin(req: Request, res: Response) {
+    const authResult = await extractVerifiedToken(req);
+    if (!authResult) {
+      res.status(401).json({ ok: false, error: 'Authentication required.' });
+      return null;
+    }
+    const adminAllowed = await isCallerAdmin(authResult.token, authResult.raw);
+    if (!adminAllowed) {
+      res.status(403).json({ ok: false, error: 'Verified admin access required.' });
+      return null;
+    }
+    return authResult;
+  }
+
+  async function getPathaoAccessToken(
+    cfg: ReturnType<typeof getServerPathaoConfig>,
+    forceRefresh = false,
+  ): Promise<{ ok: true; token: string } | { ok: false; error: string; status?: number }> {
+    if (!cfg.baseUrlValid) {
+      return {
+        ok: false,
+        error: 'PATHAO_BASE_URL must be https://api-hermes.pathao.com or https://courier-api-sandbox.pathao.com.',
+        status: 400,
+      };
+    }
+    if (!cfg.configured) {
+      return {
+        ok: false,
+        error: 'Missing Pathao server env vars (PATHAO_CLIENT_ID, PATHAO_CLIENT_SECRET, PATHAO_USERNAME, PATHAO_PASSWORD).',
+        status: 400,
+      };
+    }
+
+    const cacheKey = `${cfg.baseUrl}:${cfg.clientId}:${cfg.username}`;
+    const now = Date.now();
+    if (
+      !forceRefresh &&
+      pathaoTokenCache &&
+      pathaoTokenCache.cacheKey === cacheKey &&
+      pathaoTokenCache.expiresAt > now + 60_000
+    ) {
+      return { ok: true, token: pathaoTokenCache.accessToken };
+    }
+
+    // Try refresh_token grant first if we have a cached refreshToken for the same credentials
+    const cachedRefreshToken =
+      pathaoTokenCache && pathaoTokenCache.cacheKey === cacheKey ? pathaoTokenCache.refreshToken : undefined;
+
+    if (cachedRefreshToken) {
+      const refreshCtrl = new AbortController();
+      const refreshTimer = setTimeout(() => refreshCtrl.abort(), 8_000);
+      try {
+        const refreshRes = await fetch(`${cfg.baseUrl}/aladdin/api/v1/issue-token`, {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            client_id: cfg.clientId,
+            client_secret: cfg.clientSecret,
+            grant_type: 'refresh_token',
+            refresh_token: cachedRefreshToken,
+          }),
+          signal: refreshCtrl.signal,
+        });
+        const refreshBody = (await refreshRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          refresh_token?: string;
+          expires_in?: number;
+        };
+        if (refreshRes.ok && refreshBody.access_token) {
+          const expiresInSec = Number(refreshBody.expires_in) || 432_000;
+          pathaoTokenCache = {
+            accessToken: refreshBody.access_token,
+            refreshToken: refreshBody.refresh_token || cachedRefreshToken,
+            expiresAt: now + Math.max(300, expiresInSec - 300) * 1000,
+            cacheKey,
+          };
+          return { ok: true, token: refreshBody.access_token };
+        }
+      } catch {
+        // fallback cleanly to password grant below
+      } finally {
+        clearTimeout(refreshTimer);
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const tokenRes = await fetch(`${cfg.baseUrl}/aladdin/api/v1/issue-token`, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({
+          client_id: cfg.clientId,
+          client_secret: cfg.clientSecret,
+          username: cfg.username,
+          password: cfg.password,
+          grant_type: 'password',
+        }),
+        signal: controller.signal,
+      });
+
+      const body = (await tokenRes.json().catch(() => ({}))) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        message?: string;
+        error?: string;
+      };
+
+      if (!tokenRes.ok || !body.access_token) {
+        return {
+          ok: false,
+          status: tokenRes.status || 502,
+          error: sanitizePublicMessage(
+            body.message || body.error || `Pathao authentication failed (HTTP ${tokenRes.status}).`,
+          ),
+        };
+      }
+
+      const expiresInSec = Number(body.expires_in) || 432_000;
+      pathaoTokenCache = {
+        accessToken: body.access_token,
+        refreshToken: body.refresh_token,
+        expiresAt: now + Math.max(300, expiresInSec - 300) * 1000,
+        cacheKey,
+      };
+      return { ok: true, token: body.access_token };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Unable to connect to Pathao authentication server.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function pathaoApiRequest<T = Record<string, unknown>>(
+    cfg: ReturnType<typeof getServerPathaoConfig>,
+    endpoint: string,
+    init?: { method?: 'GET' | 'POST'; body?: unknown },
+    retryOn401 = true,
+  ): Promise<{ ok: true; data: T } | { ok: false; status: number; error: string }> {
+    const tokenResult = await getPathaoAccessToken(cfg, false);
+    if (!tokenResult.ok) {
+      return { ok: false, status: tokenResult.status || 400, error: tokenResult.error };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
+    try {
+      const response = await fetch(`${cfg.baseUrl}${endpoint}`, {
+        method: init?.method || 'GET',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          authorization: `Bearer ${tokenResult.token}`,
+        },
+        ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        signal: controller.signal,
+      });
+
+      if (response.status === 401 && retryOn401) {
+        clearTimeout(timer);
+        pathaoTokenCache = null;
+        const fresh = await getPathaoAccessToken(cfg, true);
+        if (!fresh.ok) {
+          return { ok: false, status: fresh.status || 401, error: fresh.error };
+        }
+        return pathaoApiRequest<T>(cfg, endpoint, init, false);
+      }
+
+      const json = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        errors?: Record<string, unknown>;
+        data?: T;
+      } & T;
+
+      if (!response.ok) {
+        const flatErrors =
+          json.errors && typeof json.errors === 'object'
+            ? Object.values(json.errors)
+                .flatMap((v) => (Array.isArray(v) ? v : [v]))
+                .filter(Boolean)
+                .join(' ')
+            : '';
+        return {
+          ok: false,
+          status: response.status,
+          error: sanitizePublicMessage(
+            flatErrors || json.message || `Pathao returned HTTP ${response.status}.`,
+          ),
+        };
+      }
+
+      return { ok: true, data: json };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Network error calling Pathao API.',
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  app.get('/api/courier/pathao/status', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+
+    const cfg = getServerPathaoConfig();
+    const checkLive = req.query.live === 'true';
+
+    let live:
+      | { ok: boolean; message: string; storeCount?: number; stores?: PathaoStore[] }
+      | undefined;
+
+    if (checkLive) {
+      const tokenCheck = await getPathaoAccessToken(cfg, true);
+      if (!tokenCheck.ok) {
+        live = { ok: false, message: tokenCheck.error };
+      } else {
+        const storesRes = await pathaoApiRequest<{ data?: { data?: PathaoStore[] } | PathaoStore[] }>(
+          cfg,
+          '/aladdin/api/v1/stores',
+        );
+        if (!storesRes.ok) {
+          live = { ok: false, message: storesRes.error };
+        } else {
+          const rawOuter = (storesRes.data as { data?: { data?: PathaoStore[] } | PathaoStore[] }).data;
+          const storesList = Array.isArray(rawOuter)
+            ? rawOuter
+            : Array.isArray(rawOuter?.data)
+              ? rawOuter.data
+              : [];
+          pathaoStoresCache = { at: Date.now(), mode: cfg.mode, data: storesList };
+          live = {
+            ok: true,
+            message: `Connected to Pathao (${cfg.mode}) · ${storesList.length} pickup store${storesList.length === 1 ? '' : 's'} found.`,
+            storeCount: storesList.length,
+            stores: storesList,
+          };
+        }
+      }
+    }
+
+    res.json({
+      apiReachable: true,
+      configured: cfg.configured,
+      mode: cfg.mode,
+      baseUrlValid: cfg.baseUrlValid,
+      autoBookOnCheckout: false,
+      defaultStoreId: cfg.defaultStoreId,
+      envFlags: {
+        hasClientId: cfg.hasClientId,
+        hasClientSecret: cfg.hasClientSecret,
+        hasUsername: cfg.hasUsername,
+        hasPassword: cfg.hasPassword,
+        hasStoreId: cfg.hasStoreId,
+      },
+      ...(live ? { live } : {}),
+    });
+  });
+
+  app.get('/api/courier/pathao/stores', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    const cfg = getServerPathaoConfig();
+
+    const now = Date.now();
+    if (pathaoStoresCache && pathaoStoresCache.mode === cfg.mode && now - pathaoStoresCache.at < 5 * 60_000) {
+      res.json({ stores: pathaoStoresCache.data });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoStore[] } | PathaoStore[] }>(
+      cfg,
+      '/aladdin/api/v1/stores',
+    );
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ stores: [], error: r.error });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoStore[] } | PathaoStore[] }).data;
+    const stores = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoStoresCache = { at: now, mode: cfg.mode, data: stores };
+    res.json({ stores });
+  });
+
+  app.get('/api/courier/pathao/cities', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    const cfg = getServerPathaoConfig();
+
+    const now = Date.now();
+    if (pathaoCitiesCache && pathaoCitiesCache.mode === cfg.mode && now - pathaoCitiesCache.at < 60 * 60_000) {
+      res.json({ cities: pathaoCitiesCache.data });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoCity[] } | PathaoCity[] }>(
+      cfg,
+      '/aladdin/api/v1/city-list',
+    );
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ cities: [], error: r.error });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoCity[] } | PathaoCity[] }).data;
+    const cities = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoCitiesCache = { at: now, mode: cfg.mode, data: cities };
+    res.json({ cities });
+  });
+
+  app.get('/api/courier/pathao/zones/:cityId', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    const cityId = Number(req.params.cityId);
+    if (!Number.isInteger(cityId) || cityId <= 0) {
+      res.status(400).json({ zones: [], error: 'Invalid Pathao cityId.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const cacheKey = `${cfg.mode}:${cityId}`;
+    const now = Date.now();
+    const cached = pathaoZonesCache.get(cacheKey);
+    if (cached && now - cached.at < 60 * 60_000) {
+      res.json({ zones: cached.data });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoZone[] } | PathaoZone[] }>(
+      cfg,
+      `/aladdin/api/v1/cities/${cityId}/zone-list`,
+    );
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ zones: [], error: r.error });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoZone[] } | PathaoZone[] }).data;
+    const zones = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoZonesCache.set(cacheKey, { at: now, data: zones });
+    res.json({ zones });
+  });
+
+  app.get('/api/courier/pathao/areas/:zoneId', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    const zoneId = Number(req.params.zoneId);
+    if (!Number.isInteger(zoneId) || zoneId <= 0) {
+      res.status(400).json({ areas: [], error: 'Invalid Pathao zoneId.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const cacheKey = `${cfg.mode}:${zoneId}`;
+    const now = Date.now();
+    const cached = pathaoAreasCache.get(cacheKey);
+    if (cached && now - cached.at < 60 * 60_000) {
+      res.json({ areas: cached.data });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoArea[] } | PathaoArea[] }>(
+      cfg,
+      `/aladdin/api/v1/zones/${zoneId}/area-list`,
+    );
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ areas: [], error: r.error });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoArea[] } | PathaoArea[] }).data;
+    const areas = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoAreasCache.set(cacheKey, { at: now, data: areas });
+    res.json({ areas });
+  });
+
+  app.post('/api/courier/pathao/book', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+
+    if (isRateLimited(`admin-pathao-book:${admin.token.uid}`, 40, 15 * 60 * 1000)) {
+      res.status(429).json({ booked: false, error: 'Rate limit reached. Try again in a few minutes.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const effectiveStoreId = Number(body.storeId) || cfg.defaultStoreId || 0;
+
+    const validated = buildPathaoOrderPayload({
+      storeId: effectiveStoreId,
+      merchantOrderId: String(body.merchantOrderId || ''),
+      recipientName: String(body.recipientName || ''),
+      recipientPhone: String(body.recipientPhone || ''),
+      recipientAddress: String(body.recipientAddress || ''),
+      recipientCity: body.recipientCity ? Number(body.recipientCity) : undefined,
+      recipientZone: body.recipientZone ? Number(body.recipientZone) : undefined,
+      recipientArea: body.recipientArea ? Number(body.recipientArea) : undefined,
+      deliveryType: Number(body.deliveryType) === 12 ? 12 : 48,
+      itemType: Number(body.itemType) === 1 ? 1 : 2,
+      itemQuantity: Number(body.itemQuantity || 1),
+      itemWeight: Number(body.itemWeight || 0.5),
+      itemDescription: typeof body.itemDescription === 'string' ? body.itemDescription : undefined,
+      specialInstruction: typeof body.specialInstruction === 'string' ? body.specialInstruction : undefined,
+      amountToCollect: Number(body.amountToCollect || 0),
+    });
+
+    if (!validated.ok) {
+      res.status(400).json({ booked: false, error: validated.error });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{
+      data?: {
+        consignment_id?: string;
+        merchant_order_id?: string;
+        order_status?: string;
+        delivery_fee?: number;
+      };
+      consignment_id?: string;
+      merchant_order_id?: string;
+      order_status?: string;
+      delivery_fee?: number;
+    }>(cfg, '/aladdin/api/v1/orders', {
+      method: 'POST',
+      body: validated.payload,
+    });
+
+    if (!r.ok) {
+      console.warn('[pathao/book]', {
+        orderId: validated.payload.merchant_order_id,
+        status: r.status,
+        error: r.error,
+      });
+      res.status(r.status >= 400 ? r.status : 502).json({ booked: false, error: r.error });
+      return;
+    }
+
+    const orderData = r.data.data || r.data;
+    const consignmentId = orderData?.consignment_id || '';
+    if (!consignmentId) {
+      res.status(502).json({
+        booked: false,
+        error: 'Pathao accepted the request but did not return a consignment ID.',
+      });
+      return;
+    }
+
+    res.json({
+      booked: true,
+      consignmentId,
+      merchantOrderId: orderData?.merchant_order_id || validated.payload.merchant_order_id,
+      orderStatus: orderData?.order_status || 'Pending',
+      deliveryFee: typeof orderData?.delivery_fee === 'number' ? orderData.delivery_fee : null,
+    });
+  });
+
+  app.get('/api/courier/pathao/info/:consignmentId', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+
+    const consignmentId = String(req.params.consignmentId || '').trim();
+    if (!isValidPathaoConsignmentId(consignmentId)) {
+      res.status(400).json({ ok: false, error: 'Invalid Pathao consignment ID format.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const r = await pathaoApiRequest<{
+      data?: {
+        consignment_id?: string;
+        order_status?: string;
+        order_status_slug?: string;
+        updated_at?: string;
+      };
+    }>(cfg, `/aladdin/api/v1/orders/${encodeURIComponent(consignmentId)}/info`);
+
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ ok: false, error: r.error });
+      return;
+    }
+
+    const info = (r.data.data || r.data) as Record<string, unknown>;
+    const orderStatus = typeof info.order_status === 'string' ? info.order_status : undefined;
+    const orderStatusSlug = typeof info.order_status_slug === 'string' ? info.order_status_slug : undefined;
+    const updatedAt = typeof info.updated_at === 'string' ? info.updated_at : undefined;
+    const mapped = mapPathaoStatusToPipeline(orderStatusSlug, orderStatus);
+
+    res.json({
+      ok: true,
+      consignmentId: String(info.consignment_id || consignmentId),
+      orderStatus,
+      orderStatusSlug,
+      updatedAt,
+      mapped,
+      raw: info,
+    });
+  });
+
+  // Public rate-limited live Pathao tracking lookup (zero PII: exposes only courier delivery stage & timestamp)
+  app.get('/api/courier/pathao/public/track/:consignmentId', async (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (isRateLimited(`pathao-pub-track:${ip}`, 80, 15 * 60 * 1000)) {
+      res.status(429).json({ ok: false, error: 'Too many tracking requests. Please wait a moment.' });
+      return;
+    }
+
+    const consignmentId = String(req.params.consignmentId || '').trim();
+    if (!isValidPathaoConsignmentId(consignmentId)) {
+      res.status(400).json({ ok: false, error: 'Invalid Pathao consignment ID.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    if (!cfg.configured) {
+      res.json({ ok: false, configured: false });
+      return;
+    }
+
+    const forceRefresh = req.query.refresh === 'true';
+    const cacheKey = `${cfg.mode}:${consignmentId}`;
+    const now = Date.now();
+    const cached = pathaoTrackCache.get(cacheKey);
+    const cacheMaxAge = forceRefresh ? 12_000 : 45_000;
+    if (cached && now - cached.at < cacheMaxAge) {
+      res.json({
+        ok: true,
+        consignmentId: cached.payload.consignmentId,
+        orderStatus: cached.payload.orderStatus,
+        orderStatusSlug: cached.payload.orderStatusSlug,
+        updatedAt: cached.payload.updatedAt,
+        ...cached.payload.mapped,
+      });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{
+      data?: {
+        consignment_id?: string;
+        order_status?: string;
+        order_status_slug?: string;
+        updated_at?: string;
+      };
+    }>(cfg, `/aladdin/api/v1/orders/${encodeURIComponent(consignmentId)}/info`);
+
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ ok: false, error: r.error });
+      return;
+    }
+
+    const info = (r.data.data || r.data) as Record<string, unknown>;
+    const orderStatus = typeof info.order_status === 'string' ? info.order_status : undefined;
+    const orderStatusSlug = typeof info.order_status_slug === 'string' ? info.order_status_slug : undefined;
+    const updatedAt = typeof info.updated_at === 'string' ? info.updated_at : undefined;
+    const mapped = mapPathaoStatusToPipeline(orderStatusSlug, orderStatus);
+
+    const clean = {
+      consignmentId: String(info.consignment_id || consignmentId),
+      orderStatus,
+      orderStatusSlug,
+      updatedAt,
+      mapped,
+    };
+    pathaoTrackCache.set(cacheKey, { at: now, payload: clean });
+
+    res.json({
+      ok: true,
+      consignmentId: clean.consignmentId,
+      orderStatus: clean.orderStatus,
+      orderStatusSlug: clean.orderStatusSlug,
+      updatedAt: clean.updatedAt,
+      ...mapped,
+    });
+  });
+
+  // Public Checkout read-only Pathao location endpoints (Cities -> Zones -> Areas, zero merchant/secret exposure)
+  app.get('/api/courier/pathao/public/cities', async (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (isRateLimited(`pathao-pub-cities:${ip}`, 120, 15 * 60 * 1000)) {
+      res.status(429).json({ available: false, cities: [] });
+      return;
+    }
+    const cfg = getServerPathaoConfig();
+    if (!cfg.configured) {
+      res.json({ available: false, cities: [] });
+      return;
+    }
+    const now = Date.now();
+    if (pathaoCitiesCache && pathaoCitiesCache.mode === cfg.mode && now - pathaoCitiesCache.at < 60 * 60_000) {
+      res.json({ available: true, cities: pathaoCitiesCache.data });
+      return;
+    }
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoCity[] } | PathaoCity[] }>(
+      cfg,
+      '/aladdin/api/v1/city-list',
+    );
+    if (!r.ok) {
+      res.json({ available: false, cities: [] });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoCity[] } | PathaoCity[] }).data;
+    const cities = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoCitiesCache = { at: now, mode: cfg.mode, data: cities };
+    res.json({ available: cities.length > 0, cities });
+  });
+
+  app.get('/api/courier/pathao/public/zones/:cityId', async (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (isRateLimited(`pathao-pub-zones:${ip}`, 200, 15 * 60 * 1000)) {
+      res.status(429).json({ zones: [] });
+      return;
+    }
+    const cityId = Number(req.params.cityId);
+    if (!Number.isInteger(cityId) || cityId <= 0) {
+      res.status(400).json({ zones: [] });
+      return;
+    }
+    const cfg = getServerPathaoConfig();
+    if (!cfg.configured) {
+      res.json({ zones: [] });
+      return;
+    }
+    const cacheKey = `${cfg.mode}:${cityId}`;
+    const now = Date.now();
+    const cached = pathaoZonesCache.get(cacheKey);
+    if (cached && now - cached.at < 60 * 60_000) {
+      res.json({ zones: cached.data });
+      return;
+    }
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoZone[] } | PathaoZone[] }>(
+      cfg,
+      `/aladdin/api/v1/cities/${cityId}/zone-list`,
+    );
+    if (!r.ok) {
+      res.json({ zones: [] });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoZone[] } | PathaoZone[] }).data;
+    const zones = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoZonesCache.set(cacheKey, { at: now, data: zones });
+    res.json({ zones });
+  });
+
+  app.get('/api/courier/pathao/public/areas/:zoneId', async (req: Request, res: Response) => {
+    const ip = req.ip || 'unknown';
+    if (isRateLimited(`pathao-pub-areas:${ip}`, 240, 15 * 60 * 1000)) {
+      res.status(429).json({ areas: [] });
+      return;
+    }
+    const zoneId = Number(req.params.zoneId);
+    if (!Number.isInteger(zoneId) || zoneId <= 0) {
+      res.status(400).json({ areas: [] });
+      return;
+    }
+    const cfg = getServerPathaoConfig();
+    if (!cfg.configured) {
+      res.json({ areas: [] });
+      return;
+    }
+    const cacheKey = `${cfg.mode}:${zoneId}`;
+    const now = Date.now();
+    const cached = pathaoAreasCache.get(cacheKey);
+    if (cached && now - cached.at < 60 * 60_000) {
+      res.json({ areas: cached.data });
+      return;
+    }
+    const r = await pathaoApiRequest<{ data?: { data?: PathaoArea[] } | PathaoArea[] }>(
+      cfg,
+      `/aladdin/api/v1/zones/${zoneId}/area-list`,
+    );
+    if (!r.ok) {
+      res.json({ areas: [] });
+      return;
+    }
+    const rawOuter = (r.data as { data?: { data?: PathaoArea[] } | PathaoArea[] }).data;
+    const areas = Array.isArray(rawOuter) ? rawOuter : Array.isArray(rawOuter?.data) ? rawOuter.data : [];
+    pathaoAreasCache.set(cacheKey, { at: now, data: areas });
+    res.json({ areas });
+  });
+
+  // Create a New Pathao Pickup Store (Admin-only)
+  app.post('/api/courier/pathao/stores', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    if (isRateLimited(`admin-pathao-store:${admin.token.uid}`, 10, 15 * 60 * 1000)) {
+      res.status(429).json({ created: false, error: 'Too many store creation requests.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const validated = buildPathaoStorePayload({
+      name: String(body.name || ''),
+      contactName: String(body.contactName || ''),
+      contactNumber: String(body.contactNumber || ''),
+      secondaryContact: typeof body.secondaryContact === 'string' ? body.secondaryContact : undefined,
+      address: String(body.address || ''),
+      cityId: Number(body.cityId || 0),
+      zoneId: Number(body.zoneId || 0),
+      areaId: Number(body.areaId || 0),
+    });
+
+    if (!validated.ok) {
+      res.status(400).json({ created: false, error: validated.error });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{ message?: string }>(cfg, '/aladdin/api/v1/stores', {
+      method: 'POST',
+      body: validated.payload,
+    });
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ created: false, error: r.error });
+      return;
+    }
+    pathaoStoresCache = null;
+    res.json({
+      created: true,
+      message: sanitizePublicMessage(
+        (r.data as { message?: string }).message || 'Pickup store submitted to Pathao for activation.',
+      ),
+    });
+  });
+
+  // Pathao Delivery Price Calculation API (Admin-only)
+  app.post('/api/courier/pathao/price', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+
+    const cfg = getServerPathaoConfig();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const validated = buildPathaoPricePayload({
+      storeId: Number(body.storeId) || cfg.defaultStoreId || 0,
+      itemType: Number(body.itemType) === 1 ? 1 : 2,
+      deliveryType: Number(body.deliveryType) === 12 ? 12 : 48,
+      itemWeight: Number(body.itemWeight || 0.5),
+      recipientCity: Number(body.recipientCity || 0),
+      recipientZone: Number(body.recipientZone || 0),
+    });
+
+    if (!validated.ok) {
+      res.status(400).json({ ok: false, error: validated.error });
+      return;
+    }
+
+    const r = await pathaoApiRequest<{
+      data?: {
+        price?: number;
+        discount?: number;
+        promo_discount?: number;
+        cod_enabled?: number;
+        cod_percentage?: number;
+        final_price?: number;
+      };
+    }>(cfg, '/aladdin/api/v1/merchant/price-plan', {
+      method: 'POST',
+      body: validated.payload,
+    });
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ ok: false, error: r.error });
+      return;
+    }
+    const p = (r.data.data || r.data) as Record<string, unknown>;
+    res.json({
+      ok: true,
+      price: typeof p.price === 'number' ? p.price : undefined,
+      discount: typeof p.discount === 'number' ? p.discount : 0,
+      promoDiscount: typeof p.promo_discount === 'number' ? p.promo_discount : 0,
+      codEnabled: Boolean(p.cod_enabled),
+      codPercentage: typeof p.cod_percentage === 'number' ? p.cod_percentage : 0,
+      finalPrice: typeof p.final_price === 'number' ? p.final_price : typeof p.price === 'number' ? p.price : undefined,
+    });
+  });
+
+  // Pathao Bulk Order Booking (Admin-only, Manual Batch After Review)
+  app.post('/api/courier/pathao/book-bulk', async (req: Request, res: Response) => {
+    const admin = await requireVerifiedAdmin(req, res);
+    if (!admin) return;
+    if (isRateLimited(`admin-pathao-bulk:${admin.token.uid}`, 15, 15 * 60 * 1000)) {
+      res.status(429).json({ accepted: false, error: 'Rate limit reached. Please wait a few minutes.' });
+      return;
+    }
+
+    const cfg = getServerPathaoConfig();
+    const rawOrders = Array.isArray(req.body?.orders) ? (req.body.orders as Record<string, unknown>[]) : [];
+    if (rawOrders.length === 0 || rawOrders.length > 50) {
+      res.status(400).json({ accepted: false, error: 'Provide between 1 and 50 orders for Pathao bulk booking.' });
+      return;
+    }
+
+    const validPayloads = [];
+    for (const item of rawOrders) {
+      const effectiveStoreId = Number(item.storeId) || cfg.defaultStoreId || 0;
+      const v = buildPathaoOrderPayload({
+        storeId: effectiveStoreId,
+        merchantOrderId: String(item.merchantOrderId || ''),
+        recipientName: String(item.recipientName || ''),
+        recipientPhone: String(item.recipientPhone || ''),
+        recipientAddress: String(item.recipientAddress || ''),
+        recipientCity: item.recipientCity ? Number(item.recipientCity) : undefined,
+        recipientZone: item.recipientZone ? Number(item.recipientZone) : undefined,
+        recipientArea: item.recipientArea ? Number(item.recipientArea) : undefined,
+        deliveryType: Number(item.deliveryType) === 12 ? 12 : 48,
+        itemType: Number(item.itemType) === 1 ? 1 : 2,
+        itemQuantity: Number(item.itemQuantity || 1),
+        itemWeight: Number(item.itemWeight || 0.5),
+        itemDescription: typeof item.itemDescription === 'string' ? item.itemDescription : undefined,
+        specialInstruction: typeof item.specialInstruction === 'string' ? item.specialInstruction : undefined,
+        amountToCollect: Number(item.amountToCollect || 0),
+      });
+      if (!v.ok) {
+        res.status(400).json({
+          accepted: false,
+          error: `Order ${String(item.merchantOrderId || '#')}: ${v.error}`,
+        });
+        return;
+      }
+      validPayloads.push(v.payload);
+    }
+
+    const r = await pathaoApiRequest<{ message?: string }>(cfg, '/aladdin/api/v1/orders/bulk', {
+      method: 'POST',
+      body: { orders: validPayloads },
+    });
+    if (!r.ok) {
+      res.status(r.status >= 400 ? r.status : 502).json({ accepted: false, error: r.error });
+      return;
+    }
+    res.json({
+      accepted: true,
+      count: validPayloads.length,
+      message: sanitizePublicMessage(
+        (r.data as { message?: string }).message || `${validPayloads.length} orders queued with Pathao Courier.`,
+      ),
     });
   });
 

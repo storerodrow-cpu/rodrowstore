@@ -1,12 +1,35 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Box, Check, CheckCircle2, Clock, Copy, PackageCheck, PauseCircle, Search, Truck, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  Box,
+  Building2,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  ExternalLink,
+  MapPin,
+  PackageCheck,
+  PauseCircle,
+  RefreshCw,
+  Search,
+  Truck,
+  Warehouse,
+  XCircle,
+} from 'lucide-react';
 import { lookupOrderTracking } from '../hooks/useOrders';
 import { formatBDT, formatShortDate } from '../lib/format';
+import {
+  PATHAO_PIPELINE_STEPS,
+  getPathaoPublicTrackingUrl,
+  mapPathaoStatusToPipeline,
+} from '../lib/pathao';
+import { fetchPublicPathaoTracking, type PublicPathaoTrackResult } from '../lib/pathaoClient';
 import { copyText } from '../lib/platform';
 import type { OrderStatus, OrderTracking } from '../types/store';
 
-const STEPS: Array<{ key: OrderStatus; label: string }> = [
+const STORE_STEPS: Array<{ key: OrderStatus; label: string }> = [
   { key: 'pending', label: 'Placed' },
   { key: 'confirmed', label: 'Confirmed' },
   { key: 'packed', label: 'Packed' },
@@ -14,6 +37,31 @@ const STEPS: Array<{ key: OrderStatus; label: string }> = [
   { key: 'out_for_delivery', label: 'Out for Delivery' },
   { key: 'delivered', label: 'Delivered' },
 ];
+
+const WAREHOUSE_PREP_STEPS: Array<{ key: OrderStatus; label: string }> = [
+  { key: 'pending', label: 'Order Placed' },
+  { key: 'confirmed', label: 'Confirmed' },
+  { key: 'packed', label: 'Packed Ready' },
+];
+
+function getPathaoStageIcon(stageKey: string) {
+  switch (stageKey) {
+    case 'pickup_requested':
+      return <Clock className="w-3.5 h-3.5" />;
+    case 'picked':
+      return <PackageCheck className="w-3.5 h-3.5" />;
+    case 'sorting_hub':
+      return <Warehouse className="w-3.5 h-3.5" />;
+    case 'in_transit':
+      return <Truck className="w-3.5 h-3.5" />;
+    case 'last_mile_hub':
+      return <Building2 className="w-3.5 h-3.5" />;
+    case 'out_for_delivery':
+      return <MapPin className="w-3.5 h-3.5" />;
+    default:
+      return <CheckCircle2 className="w-3.5 h-3.5" />;
+  }
+}
 
 export default function TrackOrder() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -25,14 +73,31 @@ export default function TrackOrder() {
   const [searched, setSearched] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
+  const [livePathao, setLivePathao] = useState<PublicPathaoTrackResult | null>(null);
+  const [loadingPathao, setLoadingPathao] = useState(false);
+
+  const loadLivePathao = async (consignmentId: string, forceRefresh = false) => {
+    setLoadingPathao(true);
+    try {
+      const live = await fetchPublicPathaoTracking(consignmentId, forceRefresh);
+      setLivePathao(live);
+    } finally {
+      setLoadingPathao(false);
+    }
+  };
+
   const runLookup = async (code: string) => {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) return;
     setLoading(true);
     setSearched(true);
+    setLivePathao(null);
     try {
       const result = await lookupOrderTracking(trimmed);
       setTracking(result);
+      if (result?.courierProvider === 'Pathao' && result.trackingCode) {
+        void loadLivePathao(result.trackingCode, false);
+      }
     } finally {
       setLoading(false);
     }
@@ -43,6 +108,7 @@ export default function TrackOrder() {
       setOrderInput(initialOrder);
       void runLookup(initialOrder);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialOrder]);
 
   const handleSubmit = (e: FormEvent) => {
@@ -53,15 +119,43 @@ export default function TrackOrder() {
     void runLookup(cleaned);
   };
 
-  const activeIdx = tracking ? STEPS.findIndex((s) => s.key === tracking.status) : -1;
-  const progressPct = activeIdx >= 0 ? Math.round((activeIdx / (STEPS.length - 1)) * 100) : 0;
+  const isPathaoTracked = Boolean(
+    tracking && tracking.courierProvider === 'Pathao' && tracking.trackingCode,
+  );
+
+  // Fallback mapping from Firestore status if Pathao server is temporarily unreachable
+  const fallbackPathaoStage = tracking
+    ? tracking.status === 'delivered'
+      ? mapPathaoStatusToPipeline('Delivered', 'Delivered')
+      : tracking.status === 'out_for_delivery'
+        ? mapPathaoStatusToPipeline('Assigned_for_Delivery', 'Out for Delivery')
+        : tracking.status === 'on_hold'
+          ? mapPathaoStatusToPipeline('Hold', 'Hold')
+          : mapPathaoStatusToPipeline('In_Transit', 'Shipped via Pathao')
+    : null;
+
+  const effectivePathaoStageIndex =
+    livePathao?.ok && typeof livePathao.stageIndex === 'number'
+      ? livePathao.stageIndex
+      : (fallbackPathaoStage?.stageIndex ?? 0);
+
+  const effectivePathaoLabel =
+    livePathao?.ok && livePathao.label ? livePathao.label : (fallbackPathaoStage?.label ?? 'Booked with Pathao');
+
+  const effectivePathaoSubtitle =
+    livePathao?.ok && livePathao.subtitle
+      ? livePathao.subtitle
+      : (fallbackPathaoStage?.subtitle ?? 'Live parcel tracking active on Pathao Courier.');
+
+  const activeIdx = tracking ? STORE_STEPS.findIndex((s) => s.key === tracking.status) : -1;
+  const progressPct = activeIdx >= 0 ? Math.round((activeIdx / (STORE_STEPS.length - 1)) * 100) : 0;
 
   return (
     <div className="max-w-3xl mx-auto px-3 sm:px-6 py-6 sm:py-10 space-y-5">
       <div className="space-y-1">
         <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#081B33]">Track Your Order</h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Enter your RODROW order number (e.g. RDR-104281) to view real-time courier and delivery progress.
+          Enter your RODROW order number (e.g. RDR-104281) to view store packing progress and live Pathao Courier updates.
         </p>
       </div>
 
@@ -119,7 +213,7 @@ export default function TrackOrder() {
                 )}
               </div>
             </div>
-          ) : tracking.status === 'on_hold' ? (
+          ) : tracking.status === 'on_hold' && !isPathaoTracked ? (
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs sm:text-sm text-amber-900">
               <PauseCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-1">
@@ -129,6 +223,151 @@ export default function TrackOrder() {
                     ? `Note: ${tracking.statusReason}`
                     : 'Our team is verifying order or payment details and will update you shortly.'}
                 </p>
+              </div>
+            </div>
+          ) : isPathaoTracked ? (
+            <div className="space-y-5">
+              {/* Phase 1: Store Warehouse Preparation (Placed -> Confirmed -> Packed) */}
+              <div className="space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                  1. Store Preparation (RODROW)
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {WAREHOUSE_PREP_STEPS.map((st, idx) => (
+                    <div
+                      key={st.key}
+                      className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs"
+                    >
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#081B33] truncate">{st.label}</p>
+                        <p className="text-[10px] text-emerald-700">Step {idx + 1} done</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Phase 2: Live Pathao Courier Server Pipeline */}
+              <div className="rounded-xl border border-orange-200 bg-orange-50/30 p-4 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#FF5500] text-white text-[10px] font-bold uppercase tracking-wider">
+                        <Truck className="w-3 h-3" />
+                        <span>{livePathao?.ok ? 'Live Pathao Server Status' : 'Pathao Courier'}</span>
+                      </span>
+                      {livePathao?.ok && livePathao.orderStatus && (
+                        <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10.5px] font-mono font-semibold text-[#081B33]">
+                          {livePathao.orderStatus}
+                        </span>
+                      )}
+                    </div>
+                    <h2 className="text-sm sm:text-base font-bold text-[#081B33] pt-0.5">
+                      {loadingPathao ? 'Checking live Pathao courier status...' : effectivePathaoLabel}
+                    </h2>
+                    <p className="text-xs text-slate-600">{effectivePathaoSubtitle}</p>
+                    {livePathao?.ok && livePathao.updatedAt && (
+                      <p className="text-[11px] font-mono text-slate-500">
+                        Pathao Updated: {formatShortDate(livePathao.updatedAt)}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={loadingPathao}
+                      onClick={() => void loadLivePathao(tracking.trackingCode || '', true)}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-[#081B33] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${loadingPathao ? 'animate-spin' : ''}`} />
+                      <span>Refresh Live</span>
+                    </button>
+                    {tracking.trackingCode && (
+                      <a
+                        href={getPathaoPublicTrackingUrl(tracking.trackingCode)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#FF5500]/40 bg-white text-xs font-semibold text-[#FF5500] hover:bg-orange-50"
+                      >
+                        <span>Track via Pathao</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+
+                {livePathao?.ok && livePathao.alertKind && (
+                  <div
+                    className={`p-3 rounded-lg border flex items-start gap-2 text-xs ${
+                      livePathao.alertKind === 'hold'
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold">{livePathao.label}</p>
+                      <p className="text-[11px] opacity-90">{livePathao.subtitle}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* 7-stage Pathao Pipeline Bar */}
+                <div className="space-y-2.5 pt-1">
+                  <div className="relative h-1.5 rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        effectivePathaoStageIndex === PATHAO_PIPELINE_STEPS.length - 1
+                          ? 'bg-emerald-500'
+                          : 'bg-[#FF5500]'
+                      }`}
+                      style={{
+                        width: `${Math.round(
+                          (Math.max(0, effectivePathaoStageIndex) / (PATHAO_PIPELINE_STEPS.length - 1)) * 100,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-7 gap-2">
+                    {PATHAO_PIPELINE_STEPS.map((step, idx) => {
+                      const completed = idx <= effectivePathaoStageIndex;
+                      const isCurrent = idx === effectivePathaoStageIndex;
+                      const isDeliveredStep = idx === PATHAO_PIPELINE_STEPS.length - 1;
+                      return (
+                        <div
+                          key={step.key}
+                          title={step.description}
+                          className="flex flex-col items-center text-center gap-1.5"
+                        >
+                          <div
+                            className={`w-7 h-7 rounded-full flex items-center justify-center border ${
+                              completed
+                                ? isDeliveredStep
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-600'
+                                  : 'bg-white border-[#FF5500]/50 text-[#FF5500]'
+                                : 'bg-white border-slate-200 text-slate-300'
+                            } ${isCurrent ? 'ring-2 ring-offset-1 ring-[#FF5500]/40' : ''}`}
+                          >
+                            {getPathaoStageIcon(step.key)}
+                          </div>
+                          <span
+                            className={`text-[10px] leading-tight ${
+                              completed ? 'font-semibold text-[#081B33]' : 'text-slate-400'
+                            }`}
+                          >
+                            {step.shortLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 pt-1">
+                    Pathao syncs the 7 main delivery stages live here. For hub-to-hub logs on Pathao&apos;s panel, click{' '}
+                    <span className="font-semibold text-[#081B33]">Track via Pathao</span> above.
+                  </p>
+                </div>
               </div>
             </div>
           ) : (
@@ -142,7 +381,7 @@ export default function TrackOrder() {
                 />
               </div>
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                {STEPS.map((step, idx) => {
+                {STORE_STEPS.map((step, idx) => {
                   const completed = idx <= activeIdx;
                   const isCurrent = idx === activeIdx;
                   return (
@@ -170,6 +409,11 @@ export default function TrackOrder() {
                   );
                 })}
               </div>
+              {tracking.status === 'packed' && (
+                <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  Your parcel is packed at RODROW warehouse. Live courier hub updates (Picked → Sorting Hub → Transit → Delivery) will appear here once Pathao booking is completed.
+                </p>
+              )}
             </div>
           )}
 
@@ -187,7 +431,7 @@ export default function TrackOrder() {
               <p className="font-semibold text-[#081B33] mt-0.5">{tracking.courierProvider || 'Assigning...'}</p>
             </div>
             <div>
-              <p className="text-slate-500">{tracking.trackingCode ? 'Courier Tracking' : 'Placed On'}</p>
+              <p className="text-slate-500">{tracking.trackingCode ? 'Consignment ID' : 'Placed On'}</p>
               {tracking.trackingCode ? (
                 <div className="inline-flex items-center gap-1.5 mt-0.5">
                   <p className="font-semibold font-mono text-[#081B33]">{tracking.trackingCode}</p>

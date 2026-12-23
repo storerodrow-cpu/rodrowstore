@@ -1,7 +1,7 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Copy, Download, Edit2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useCategories, useProducts } from '../hooks/useCatalog';
 import { useStoreSettings } from '../hooks/useSettings';
 import { useAuth } from '../hooks/useAuth';
@@ -271,9 +271,20 @@ export default function AdminProducts() {
       return;
     }
 
+    if (images[0].length > 80000) {
+      setError('Primary image payload is too large (max 80 KB for direct data URLs). Use Upload to R2 or a shorter URL.');
+      return;
+    }
+
+    const sanitizedDescription = sanitizeRichDescriptionHtml(description);
+    if (sanitizedDescription.length > 60000) {
+      setError('Product description exceeds the 60,000 character limit. Please shorten it slightly.');
+      return;
+    }
+
     const cat = categories.find((c) => c.id === categoryId) || categories[0];
-    const docId = editing?.id || `${slugify(name)}-${Date.now().toString(36)}`;
-    const slug = editing?.slug || slugify(name) || docId;
+    const docId = editing?.id || `${slugify(name) || 'product'}-${Date.now().toString(36)}`;
+    const slug = slugify(editing?.slug || name) || slugify(docId) || 'product';
     const variants = variantsText
       .split(',')
       .map((v) => v.trim())
@@ -303,13 +314,28 @@ export default function AdminProducts() {
         return matched?.imageKey ? { imageUrl, imageKey: matched.imageKey } : { imageUrl };
       });
 
-      const payload = {
+      const productRef = doc(db, 'products', docId);
+      const existingSnap = await getDoc(productRef);
+      const existingData = existingSnap.exists() ? existingSnap.data() : null;
+
+      const preservedRatingAvg = existingData?.ratingAvg ?? editing?.ratingAvg;
+      const preservedRatingCount = existingData?.ratingCount ?? editing?.ratingCount;
+      const preservedSoldCount = existingData?.soldCount ?? editing?.soldCount;
+      const preservedFlashSale = existingData?.isFlashSale ?? editing?.isFlashSale;
+      const preservedFlashEnd = existingData?.flashSaleEndsAt ?? editing?.flashSaleEndsAt;
+
+      const hasTimestampCreatedAt = Boolean(
+        existingData?.createdAt &&
+          typeof (existingData.createdAt as { toDate?: unknown }).toDate === 'function',
+      );
+
+      const cleanPayload = {
         id: docId,
         name: name.trim().slice(0, 140),
         ...(nameBn.trim() ? { nameBn: nameBn.trim().slice(0, 160) } : {}),
         ...(brand.trim() ? { brand: brand.trim().slice(0, 60) } : {}),
         slug: slug.slice(0, 160),
-        description: sanitizeRichDescriptionHtml(description).slice(0, 25000),
+        description: sanitizedDescription,
         categoryId: cat?.id || 'cat-tech',
         categoryName: cat?.name || 'Smart Tech',
         price: Math.round(parsedPrice),
@@ -320,46 +346,51 @@ export default function AdminProducts() {
         ...(videoUrl.trim() ? { videoUrl: videoUrl.trim().slice(0, 500) } : {}),
         variants,
         ...(variantOptions.length > 0 ? { variantOptions } : {}),
+        ...(typeof preservedRatingAvg === 'number' ? { ratingAvg: preservedRatingAvg } : {}),
+        ...(typeof preservedRatingCount === 'number' ? { ratingCount: preservedRatingCount } : {}),
+        ...(typeof preservedSoldCount === 'number' ? { soldCount: preservedSoldCount } : {}),
         ...(warrantyInfo.trim() ? { warrantyInfo: warrantyInfo.trim().slice(0, 160) } : {}),
         ...(returnPolicy.trim() ? { returnPolicy: returnPolicy.trim().slice(0, 160) } : {}),
         ...(seoTitle.trim() ? { seoTitle: seoTitle.trim().slice(0, 140) } : {}),
         ...(seoDescription.trim() ? { seoDescription: seoDescription.trim().slice(0, 300) } : {}),
+        ...(typeof preservedFlashSale === 'boolean' ? { isFlashSale: preservedFlashSale } : {}),
+        ...(typeof preservedFlashEnd === 'string' && preservedFlashEnd ? { flashSaleEndsAt: preservedFlashEnd } : {}),
         featured,
         active,
+        createdAt:
+          existingSnap.exists() && hasTimestampCreatedAt
+            ? existingData!.createdAt
+            : serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
-      if (editing) {
-        await updateDoc(doc(db, 'products', docId), payload);
-        if (editing.stock !== parsedStock) {
-          await recordStockHistory({
-            productId: docId,
-            productName: name.trim(),
-            delta: parsedStock - editing.stock,
-            newStock: parsedStock,
-            reason: 'Edited in product form',
-            actorEmail: user?.email || 'admin',
-          });
-        }
-      } else {
-        await setDoc(doc(db, 'products', docId), {
-          ...payload,
-          createdAt: serverTimestamp(),
+      await setDoc(productRef, cleanPayload);
+
+      if (existingSnap.exists() && editing && editing.stock !== parsedStock) {
+        await recordStockHistory({
+          productId: docId,
+          productName: name.trim(),
+          delta: parsedStock - editing.stock,
+          newStock: parsedStock,
+          reason: 'Edited in product form',
+          actorEmail: user?.email || 'admin',
         });
       }
 
       await recordAuditLog({
         actorUid: user?.uid || 'admin',
         actorEmail: user?.email || 'admin',
-        action: editing ? 'PRODUCT_UPDATE' : 'PRODUCT_CREATE',
+        action: existingSnap.exists() ? 'PRODUCT_UPDATE' : 'PRODUCT_CREATE',
         target: docId,
         details: `${name.trim()} (${formatBDT(parsedPrice)})`,
       });
 
       await queryClient.invalidateQueries({ queryKey: ['products'] });
+      await queryClient.invalidateQueries({ queryKey: ['product-detail'] });
       pushToast('Product saved!', 'success');
       setModalOpen(false);
     } catch (err) {
+      setError('Could not save product to Firestore. Please check fields and permissions.');
       handleFirestoreError(err, OperationType.WRITE, `products/${docId}`);
     } finally {
       setSaving(false);
@@ -518,7 +549,7 @@ export default function AdminProducts() {
       {/* Product Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50" role="dialog" aria-modal="true">
-          <div className="bg-white rounded-xl border border-slate-200 max-w-3xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-4xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <h2 className="text-base font-bold text-[#081B33]">
                 {editing ? 'Edit Product' : 'Add New Product'}
@@ -641,7 +672,7 @@ export default function AdminProducts() {
                 <label className="block text-xs font-medium text-slate-700">
                   Product Description (Rich Word-style Editor)
                 </label>
-                <RichTextEditor value={description} onChange={setDescription} maxLength={25000} />
+                <RichTextEditor value={description} onChange={setDescription} maxLength={60000} />
               </div>
 
               <div className="flex items-center gap-6 text-xs">

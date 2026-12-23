@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Clock, Globe, Menu, Search, ShoppingBag, TrendingUp, X } from 'lucide-react';
+import { Clock, Globe, Megaphone, Menu, Search, ShoppingBag, TrendingUp, X } from 'lucide-react';
 import { useCartStore } from '../store/cartStore';
 import { useUiStore } from '../store/uiStore';
 import { useStoreSettings } from '../hooks/useSettings';
@@ -9,6 +9,7 @@ import { useAuth } from '../hooks/useAuth';
 import { COPY } from '../lib/i18n';
 import { formatBDT, formatNumberLocale } from '../lib/format';
 import { getEffectivePrice } from '../lib/pricing';
+import { parsePromoBanner } from '../lib/promoBanner';
 import { FallbackImage } from './FallbackImage';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -112,7 +113,9 @@ export function Navbar() {
     submitSearch(searchText);
   };
 
-  const hasPromo = Boolean(settings?.promoBannerActive && !promoDismissed && settings.promoBannerText);
+  const parsedPromo = parsePromoBanner(settings?.promoBannerText);
+  const hasPromo = Boolean(settings?.promoBannerActive && !promoDismissed && parsedPromo.text);
+  const isPromoAlert = parsedPromo.mode === 'alert';
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `relative text-[12px] font-semibold uppercase tracking-[0.12em] whitespace-nowrap shrink-0 transition-colors py-1 after:content-[''] after:absolute after:left-0 after:bottom-0 after:h-[2px] after:transition-all after:duration-200 ${
@@ -124,14 +127,25 @@ export function Navbar() {
   return (
     <>
       {hasPromo && (
-        <div className="bg-[#0B0F17] text-white/90 text-[11px] h-8 px-4 flex items-center safe-top">
+        <div
+          role={isPromoAlert ? 'alert' : 'region'}
+          aria-label="Store announcement"
+          className={`${
+            isPromoAlert ? 'bg-[#FF4500] text-white' : 'bg-[#0B0F17] text-white/90'
+          } text-[11px] h-8 px-4 flex items-center safe-top transition-colors`}
+        >
           <div className="w-full max-w-[1440px] mx-auto flex items-center justify-between gap-3">
-            <p className="font-medium tracking-[0.02em] line-clamp-1">{settings?.promoBannerText}</p>
+            <p className="font-medium tracking-[0.02em] line-clamp-1 flex items-center gap-1.5">
+              {isPromoAlert && <Megaphone className="w-3.5 h-3.5 shrink-0" />}
+              <span className="truncate">{parsedPromo.text}</span>
+            </p>
             <button
               type="button"
               onClick={dismissPromo}
               aria-label="Dismiss announcement"
-              className="text-white/60 hover:text-white w-6 h-6 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              className={`${
+                isPromoAlert ? 'text-white/85 hover:text-white' : 'text-white/60 hover:text-white'
+              } w-6 h-6 flex items-center justify-center shrink-0 cursor-pointer transition-colors`}
             >
               <X className="w-3.5 h-3.5" />
             </button>

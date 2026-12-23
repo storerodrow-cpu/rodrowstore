@@ -4,6 +4,7 @@ import {
   normalizeBrevoApiKey,
   normalizeBrevoSenderEmail,
 } from './env';
+import { getPathaoPublicTrackingUrl } from './pathao';
 import type { OrderItem, PaymentMethodId } from '../types/store';
 
 const BREVO_SMTP_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
@@ -23,6 +24,15 @@ export type TransactionalEmailType =
   | 'custom_manual'
   | 'test_email';
 
+export interface EmailOrderItemInput {
+  name: string;
+  image?: string;
+  variant?: string;
+  quantity: number;
+  unitPrice?: number;
+  lineTotal: number;
+}
+
 export interface OrderConfirmationEmailPayload {
   type: 'order_confirmation';
   toEmail: string;
@@ -34,17 +44,12 @@ export interface OrderConfirmationEmailPayload {
   deliveryCharge: number;
   codFee: number;
   discount: number;
+  couponCode?: string;
   total: number;
   district: string;
   address: string;
   phone: string;
-  items: Array<{
-    name: string;
-    variant?: string;
-    quantity: number;
-    unitPrice: number;
-    lineTotal: number;
-  }>;
+  items: EmailOrderItemInput[];
 }
 
 export interface OrderInTransitEmailPayload {
@@ -57,14 +62,14 @@ export interface OrderInTransitEmailPayload {
   trackingCode?: string;
   district: string;
   address: string;
+  subtotal?: number;
+  deliveryCharge?: number;
+  codFee?: number;
+  discount?: number;
+  couponCode?: string;
   total: number;
   paymentMethod: PaymentMethodId;
-  items: Array<{
-    name: string;
-    variant?: string;
-    quantity: number;
-    lineTotal: number;
-  }>;
+  items: EmailOrderItemInput[];
 }
 
 export interface OrderDeliveredEmailPayload {
@@ -73,14 +78,14 @@ export interface OrderDeliveredEmailPayload {
   toName: string;
   orderNumber: string;
   district: string;
+  subtotal?: number;
+  deliveryCharge?: number;
+  codFee?: number;
+  discount?: number;
+  couponCode?: string;
   total: number;
   paymentMethod: PaymentMethodId;
-  items: Array<{
-    name: string;
-    variant?: string;
-    quantity: number;
-    lineTotal: number;
-  }>;
+  items: EmailOrderItemInput[];
 }
 
 export interface OrderOnHoldEmailPayload {
@@ -93,12 +98,7 @@ export interface OrderOnHoldEmailPayload {
   paymentMethod: PaymentMethodId;
   supportPhone?: string;
   supportEmail?: string;
-  items: Array<{
-    name: string;
-    variant?: string;
-    quantity: number;
-    lineTotal: number;
-  }>;
+  items: EmailOrderItemInput[];
 }
 
 export interface OrderCancelledEmailPayload {
@@ -112,12 +112,7 @@ export interface OrderCancelledEmailPayload {
   paymentStatus?: string;
   supportPhone?: string;
   supportEmail?: string;
-  items: Array<{
-    name: string;
-    variant?: string;
-    quantity: number;
-    lineTotal: number;
-  }>;
+  items: EmailOrderItemInput[];
 }
 
 export interface CustomManualEmailPayload {
@@ -282,30 +277,109 @@ function resolveEmailLogoUrl(branding?: BrevoBrandingOptions): string {
   return `${siteBase}${RODROW_EMAIL_LOGO_PATH}`;
 }
 
-function renderItemRowsHtml(
-  items: Array<{ name: string; variant?: string; quantity: number; lineTotal: number }>,
-): string {
+function resolveEmailItemImageUrl(rawImage: string | undefined, siteBase: string): string {
+  const trimmed = (rawImage || '').trim();
+  if (!trimmed || /^data:/i.test(trimmed)) return '';
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !/[\s"'<>]/.test(trimmed)) {
+    return `${siteBase}${trimmed}`;
+  }
+  return '';
+}
+
+function renderItemRowsHtml(items: EmailOrderItemInput[], siteBase: string): string {
   return items
     .slice(0, 25)
     .map((item, index, arr) => {
       const name = escapeHtml(item.name);
       const variant = item.variant
-        ? `<div style="color:#64748b;font-size:12px;margin-top:2px;">${escapeHtml(item.variant)}</div>`
+        ? `<span style="display:inline-block;margin-top:3px;padding:1px 7px;border-radius:4px;background:#F1F5F9;color:#475569;font-size:11px;font-weight:500;">${escapeHtml(item.variant)}</span>`
         : '';
       const qty = Math.max(1, Number(item.quantity) || 1);
+      const computedUnit =
+        typeof item.unitPrice === 'number' && item.unitPrice > 0
+          ? item.unitPrice
+          : Math.round((Number(item.lineTotal) || 0) / qty);
       const lineTotal = formatBdtEmail(item.lineTotal);
       const borderStyle = index === arr.length - 1 ? '' : 'border-bottom:1px solid #EEF2F6;';
+      const imgUrl = resolveEmailItemImageUrl(item.image, siteBase);
+      const initial = escapeHtml((item.name || 'R').trim().charAt(0).toUpperCase() || 'R');
+      const thumbHtml = imgUrl
+        ? `<img src="${escapeHtml(imgUrl)}" alt="${name}" width="54" height="54" style="display:block;width:54px;height:54px;object-fit:cover;border-radius:8px;border:1px solid #E2E8F0;background:#F8FAFC;" />`
+        : `<div style="width:54px;height:54px;border-radius:8px;border:1px solid #E2E8F0;background:#F1F5F9;color:#081B33;font-size:18px;font-weight:700;line-height:54px;text-align:center;">${initial}</div>`;
+
       return `
         <tr>
-          <td style="padding:12px 0;${borderStyle}color:#081B33;font-size:13.5px;line-height:1.45;vertical-align:top;">
-            <strong style="font-weight:600;color:#081B33;">${name}</strong>${variant}
+          <td style="padding:12px 10px 12px 0;${borderStyle}width:56px;vertical-align:top;">
+            ${thumbHtml}
           </td>
-          <td style="padding:12px 12px;${borderStyle}color:#64748b;font-size:13px;text-align:center;vertical-align:top;font-variant-numeric:tabular-nums;">&times;${qty}</td>
-          <td style="padding:12px 0;${borderStyle}color:#081B33;font-size:13.5px;text-align:right;vertical-align:top;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;">${lineTotal}</td>
+          <td style="padding:12px 8px 12px 0;${borderStyle}color:#081B33;font-size:13.5px;line-height:1.4;vertical-align:top;">
+            <div style="font-weight:600;color:#081B33;">${name}</div>
+            ${variant ? `<div>${variant}</div>` : ''}
+            <div style="margin-top:4px;font-size:12px;color:#64748B;font-variant-numeric:tabular-nums;">
+              ${formatBdtEmail(computedUnit)} &times; ${qty}
+            </div>
+          </td>
+          <td style="padding:12px 0;${borderStyle}color:#081B33;font-size:13.5px;text-align:right;vertical-align:top;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">${lineTotal}</td>
         </tr>
       `;
     })
     .join('');
+}
+
+function renderFinancialBreakdownHtml(params: {
+  subtotal?: number;
+  deliveryCharge?: number;
+  codFee?: number;
+  discount?: number;
+  couponCode?: string;
+  total: number;
+  district?: string;
+  items: EmailOrderItemInput[];
+}): string {
+  const derivedSubtotal =
+    typeof params.subtotal === 'number' && params.subtotal > 0
+      ? params.subtotal
+      : params.items.reduce((sum, item) => sum + (Number(item.lineTotal) || 0), 0);
+  const delivery = typeof params.deliveryCharge === 'number' ? params.deliveryCharge : undefined;
+  const codFee = typeof params.codFee === 'number' ? params.codFee : 0;
+  const discount = typeof params.discount === 'number' ? params.discount : 0;
+  const couponLabel = params.couponCode?.trim()
+    ? `Discount (Coupon: ${escapeHtml(params.couponCode.trim())})`
+    : 'Promo Discount';
+  const districtSuffix = params.district ? ` (${escapeHtml(params.district)})` : '';
+
+  const deliveryRow =
+    delivery !== undefined
+      ? `<tr><td style="padding:5px 0;color:#64748B;font-size:13px;">Delivery Charge${districtSuffix}</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${delivery === 0 ? 'Free' : formatBdtEmail(delivery)}</td></tr>`
+      : '';
+
+  const codRow =
+    codFee > 0
+      ? `<tr><td style="padding:5px 0;color:#64748B;font-size:13px;">Cash on Delivery Fee</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">+${formatBdtEmail(codFee)}</td></tr>`
+      : '';
+
+  const discountRow =
+    discount > 0
+      ? `<tr><td style="padding:5px 0;color:#059669;font-size:13px;">${couponLabel}</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#059669;font-weight:600;font-variant-numeric:tabular-nums;">-${formatBdtEmail(discount)}</td></tr>`
+      : '';
+
+  return `
+    <table role="presentation" style="width:100%;border-collapse:collapse;margin-top:12px;">
+      ${
+        derivedSubtotal > 0
+          ? `<tr><td style="padding:5px 0;color:#64748B;font-size:13px;">Subtotal</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${formatBdtEmail(derivedSubtotal)}</td></tr>`
+          : ''
+      }
+      ${deliveryRow}
+      ${codRow}
+      ${discountRow}
+      <tr>
+        <td style="padding:12px 0 4px;border-top:1px solid #E2E8F0;font-weight:700;font-size:15px;color:#081B33;">Total Payable</td>
+        <td style="padding:12px 0 4px;border-top:1px solid #E2E8F0;text-align:right;font-weight:800;font-size:17px;color:#FF5500;font-variant-numeric:tabular-nums;">${formatBdtEmail(params.total)}</td>
+      </tr>
+    </table>
+  `;
 }
 
 function renderOrderProgressHtml(step: 'placed' | 'transit' | 'delivered' | 'hold' | 'cancelled'): string {
@@ -494,17 +568,18 @@ export function renderBrevoEmailContent(
     const district = escapeHtml(payload.district || '');
     const address = escapeHtml(payload.address || '');
     const phone = escapeHtml(payload.phone || '');
-    const itemRowsHtml = renderItemRowsHtml(payload.items);
-
-    const codRow =
-      payload.codFee > 0
-        ? `<tr><td colspan="2" style="padding:6px 0;color:#64748B;font-size:13px;">Cash on Delivery fee</td><td style="padding:6px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">+${formatBdtEmail(payload.codFee)}</td></tr>`
-        : '';
-
-    const discountRow =
-      payload.discount > 0
-        ? `<tr><td colspan="2" style="padding:6px 0;color:#059669;font-size:13px;">Promo savings</td><td style="padding:6px 0;text-align:right;font-size:13px;color:#059669;font-weight:600;font-variant-numeric:tabular-nums;">-${formatBdtEmail(payload.discount)}</td></tr>`
-        : '';
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const breakdownHtml = renderFinancialBreakdownHtml({
+      subtotal: payload.subtotal,
+      deliveryCharge: payload.deliveryCharge,
+      codFee: payload.codFee,
+      discount: payload.discount,
+      couponCode: payload.couponCode,
+      total: payload.total,
+      district: payload.district,
+      items: payload.items,
+    });
+    const trackUrl = `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`;
 
     const subject = `Order ${payload.orderNumber} is confirmed | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
@@ -519,14 +594,19 @@ export function renderBrevoEmailContent(
           We've got your order.
         </h1>
         <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
-          Hi ${toName}, thanks for picking ${brand}. Our Dhaka desk is reviewing your items and preparing your parcel for dispatch.
+          Hi ${toName}, thanks for shopping with ${brand}. Your order <strong style="color:#081B33;">#${orderNumber}</strong> is confirmed and our Dhaka desk is preparing your parcel.
         </p>
         ${renderOrderProgressHtml('placed')}
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:14px 16px;margin-bottom:18px;font-size:13px;color:#334155;line-height:1.7;">
+          <div><strong style="color:#081B33;">Customer:</strong> ${toName} &middot; ${phone}</div>
+          <div><strong style="color:#081B33;">Order ID:</strong> <span style="font-family:monospace;font-weight:700;color:#FF5500;">${orderNumber}</span></div>
+          <div><strong style="color:#081B33;">Payment:</strong> ${paymentLabel}${trxId ? ` &middot; TrxID <strong style="color:#081B33;">${trxId}</strong>` : ''}</div>
+          <div><strong style="color:#081B33;">Deliver to:</strong> ${address}, ${district}</div>
+        </div>
         <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
           <thead>
             <tr>
-              <th style="padding:10px 0;text-align:left;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Item</th>
-              <th style="padding:10px 12px;text-align:center;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Qty</th>
+              <th colspan="2" style="padding:10px 0;text-align:left;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Items Ordered</th>
               <th style="padding:10px 0;text-align:right;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Amount</th>
             </tr>
           </thead>
@@ -534,69 +614,93 @@ export function renderBrevoEmailContent(
             ${itemRowsHtml}
           </tbody>
         </table>
-        <table role="presentation" style="width:100%;border-collapse:collapse;margin-top:12px;">
-          <tr><td colspan="2" style="padding:5px 0;color:#64748B;font-size:13px;">Subtotal</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.subtotal)}</td></tr>
-          <tr><td colspan="2" style="padding:5px 0;color:#64748B;font-size:13px;">Delivery (${district})</td><td style="padding:5px 0;text-align:right;font-size:13px;color:#334155;font-variant-numeric:tabular-nums;">${payload.deliveryCharge === 0 ? 'Free' : formatBdtEmail(payload.deliveryCharge)}</td></tr>
-          ${codRow}
-          ${discountRow}
-          <tr>
-            <td colspan="2" style="padding:14px 0 4px;border-top:1px solid #E2E8F0;font-weight:700;font-size:15px;color:#081B33;">Total</td>
-            <td style="padding:14px 0 4px;border-top:1px solid #E2E8F0;text-align:right;font-weight:800;font-size:17px;color:#FF5500;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</td>
-          </tr>
-        </table>
-        <div style="background:#F8FAFC;border-radius:12px;padding:16px 18px;margin-top:20px;font-size:13px;color:#334155;line-height:1.7;">
-          <div><strong style="color:#081B33;">Payment:</strong> ${paymentLabel}${trxId ? ` &middot; TrxID <strong style="color:#081B33;">${trxId}</strong>` : ''}</div>
-          <div><strong style="color:#081B33;">Deliver to:</strong> ${address}, ${district}</div>
-          <div><strong style="color:#081B33;">Phone:</strong> ${phone}</div>
-        </div>
-        ${renderPrimaryButtonHtml('Track Your Order', `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`, 'navy')}
+        ${breakdownHtml}
+        ${renderPrimaryButtonHtml('Track Your Order', trackUrl, 'orange')}
       `,
     });
-    const textContent = `Hi ${payload.toName || 'there'}, we've got your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)} via ${formatPaymentLabel(payload.paymentMethod)}). Deliver to: ${payload.address}, ${payload.district}. Track: ${siteBase}/track?order=${payload.orderNumber}`;
+    const discountNote =
+      payload.discount > 0
+        ? ` Discount (${payload.couponCode ? `Coupon ${payload.couponCode}` : 'Promo'}): -${formatBdtEmail(payload.discount)}.`
+        : '';
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} is confirmed. Subtotal: ${formatBdtEmail(payload.subtotal)}, Total: ${formatBdtEmail(payload.total)} via ${formatPaymentLabel(payload.paymentMethod)}.${discountNote} Deliver to: ${payload.address}, ${payload.district}. Track: ${trackUrl}`;
     return { subject, htmlContent, textContent };
   }
 
   if (payload.type === 'order_in_transit') {
     const orderNumber = escapeHtml(payload.orderNumber);
-    const statusLabel = escapeHtml(payload.statusLabel || 'On the Way');
     const courierProvider = payload.courierProvider ? escapeHtml(payload.courierProvider) : 'Courier Partner';
     const trackingCode = payload.trackingCode ? escapeHtml(payload.trackingCode) : '';
     const district = escapeHtml(payload.district || '');
     const address = escapeHtml(payload.address || '');
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const breakdownHtml = renderFinancialBreakdownHtml({
+      subtotal: payload.subtotal,
+      deliveryCharge: payload.deliveryCharge,
+      codFee: payload.codFee,
+      discount: payload.discount,
+      couponCode: payload.couponCode,
+      total: payload.total,
+      district: payload.district,
+      items: payload.items,
+    });
+    const trackUrl = `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`;
+    const pathaoUrl =
+      payload.courierProvider?.trim().toLowerCase() === 'pathao' && payload.trackingCode?.trim()
+        ? getPathaoPublicTrackingUrl(payload.trackingCode.trim())
+        : '';
 
-    const subject = `Order ${payload.orderNumber} is ${payload.statusLabel || 'on the way'} | ${rawBrand}`;
+    const subject = `Shipped: Order ${payload.orderNumber} is ${payload.statusLabel || 'on the way'} | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
       brand,
       eyebrow: `Order ${payload.orderNumber}`,
-      statusLabel: payload.statusLabel || 'In Transit',
+      statusLabel: payload.statusLabel || 'Shipped',
       statusTone: 'orange',
       branding,
       footerReason: `Shipping update for order ${payload.orderNumber}.`,
       bodyHtml: `
         <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
-          Your parcel is on the move.
+          Your parcel is on the way!
         </h1>
         <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
-          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> has left our desk and is headed toward ${district}. Keep your phone reachable so our rider can hand it off smoothly.
+          Hi ${toName}, great news &mdash; order <strong style="color:#081B33;">#${orderNumber}</strong> has been handed over to our courier and is headed to ${district}. Please keep your phone active for the delivery rider.
         </p>
         ${renderOrderProgressHtml('transit')}
-        <div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#081B33;line-height:1.7;">
-          <div><strong style="color:#9A3412;">Courier:</strong> ${courierProvider}</div>
-          ${trackingCode ? `<div><strong style="color:#9A3412;">Consignment ID:</strong> <span style="font-weight:700;color:#FF5500;letter-spacing:0.3px;">${trackingCode}</span></div>` : ''}
-          <div><strong style="color:#9A3412;">Destination:</strong> ${address}, ${district}</div>
-          <div><strong style="color:#9A3412;">Order total:</strong> <span style="font-weight:700;font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
+        <div style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:16px 18px;margin-bottom:18px;font-size:13.5px;color:#081B33;line-height:1.7;">
+          <div><strong style="color:#9A3412;">Customer:</strong> ${toName}</div>
+          <div><strong style="color:#9A3412;">Order ID:</strong> <span style="font-family:monospace;font-weight:700;">${orderNumber}</span></div>
+          <div><strong style="color:#9A3412;">Courier Partner:</strong> ${courierProvider}</div>
+          ${trackingCode ? `<div><strong style="color:#9A3412;">Consignment / Tracking ID:</strong> <span style="font-family:monospace;font-weight:800;color:#FF5500;letter-spacing:0.3px;">${trackingCode}</span></div>` : ''}
+          <div><strong style="color:#9A3412;">Deliver to:</strong> ${address}, ${district}</div>
+          <div><strong style="color:#9A3412;">Payment:</strong> ${paymentLabel}</div>
+        </div>
+        <div style="margin:0 0 20px;">
+          ${renderPrimaryButtonHtml('Track Package Live', trackUrl, 'orange')}
+          ${
+            pathaoUrl
+              ? `<a href="${escapeHtml(pathaoUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-left:8px;margin-top:6px;padding:11px 18px;border-radius:8px;border:1px solid #FF5500;background:#FFFFFF;color:#FF5500;font-size:13.5px;font-weight:700;text-decoration:none;">Track via Pathao</a>`
+              : ''
+          }
         </div>
         <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
+          <thead>
+            <tr>
+              <th colspan="2" style="padding:10px 0;text-align:left;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Items in Parcel</th>
+              <th style="padding:10px 0;text-align:right;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Amount</th>
+            </tr>
+          </thead>
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
-        ${renderPrimaryButtonHtml('View Live Status', `${siteBase}/track?order=${encodeURIComponent(payload.orderNumber)}`, 'orange')}
+        ${breakdownHtml}
+        <p style="margin:16px 0 0;font-size:12px;color:#64748B;line-height:1.6;">
+          Tracking link: <a href="${escapeHtml(trackUrl)}" style="color:#FF5500;word-break:break-all;text-decoration:none;">${escapeHtml(trackUrl)}</a>
+          ${pathaoUrl ? `<br/>Pathao Direct Tracking: <a href="${escapeHtml(pathaoUrl)}" style="color:#FF5500;word-break:break-all;text-decoration:none;">${escapeHtml(pathaoUrl)}</a>` : ''}
+        </p>
       `,
     });
-    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} is ${payload.statusLabel || 'on the way'} via ${payload.courierProvider || 'Courier'}${payload.trackingCode ? ` (Tracking: ${payload.trackingCode})` : ''}. Destination: ${payload.address}, ${payload.district}.`;
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} is ${payload.statusLabel || 'Shipped'} via ${payload.courierProvider || 'Courier'}${payload.trackingCode ? ` (Tracking ID: ${payload.trackingCode})` : ''}. Deliver to: ${payload.address}, ${payload.district}. Total: ${formatBdtEmail(payload.total)}. Track live: ${trackUrl}${pathaoUrl ? ` | Track via Pathao: ${pathaoUrl}` : ''}`;
     return { subject, htmlContent, textContent };
   }
 
@@ -604,7 +708,17 @@ export function renderBrevoEmailContent(
     const orderNumber = escapeHtml(payload.orderNumber);
     const district = escapeHtml(payload.district || '');
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
+    const breakdownHtml = renderFinancialBreakdownHtml({
+      subtotal: payload.subtotal,
+      deliveryCharge: payload.deliveryCharge,
+      codFee: payload.codFee,
+      discount: payload.discount,
+      couponCode: payload.couponCode,
+      total: payload.total,
+      district: payload.district,
+      items: payload.items,
+    });
 
     const subject = `Delivered: Order ${payload.orderNumber} | ${rawBrand}`;
     const htmlContent = renderRodrowShell({
@@ -616,25 +730,33 @@ export function renderBrevoEmailContent(
       footerReason: `Delivery confirmation for order ${payload.orderNumber}.`,
       bodyHtml: `
         <h1 style="margin:0 0 10px;font-size:22px;line-height:1.25;font-weight:700;color:#081B33;letter-spacing:-0.3px;">
-          It's arrived &mdash; enjoy it.
+          Package delivered &mdash; enjoy your order!
         </h1>
         <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
-          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> reached ${district}. We hope everything matches what you expected out of the box.
+          Hi ${toName}, order <strong style="color:#081B33;">#${orderNumber}</strong> has been delivered in ${district}. Thank you for shopping with ${brand}!
         </p>
         ${renderOrderProgressHtml('delivered')}
-        <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#065F46;line-height:1.65;">
-          <div><strong>Total:</strong> <span style="font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
-          <div style="margin-top:4px;">Want to help the next shopper decide? You can now post a verified photo review from your account.</div>
+        <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:16px 18px;margin-bottom:18px;font-size:13.5px;color:#065F46;line-height:1.65;">
+          <div><strong>Customer:</strong> ${toName} &middot; <strong>Order ID:</strong> <span style="font-family:monospace;">${orderNumber}</span></div>
+          <div><strong>Paid / Method:</strong> <span style="font-variant-numeric:tabular-nums;">${formatBdtEmail(payload.total)}</span> &middot; ${paymentLabel}</div>
+          <div style="margin-top:4px;">Happy with your parcel? Share a verified photo review from your account to help fellow shoppers.</div>
         </div>
         <table role="presentation" style="width:100%;border-collapse:collapse;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
+          <thead>
+            <tr>
+              <th colspan="2" style="padding:10px 0;text-align:left;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Delivered Items</th>
+              <th style="padding:10px 0;text-align:right;font-size:11px;letter-spacing:0.6px;text-transform:uppercase;color:#64748B;border-bottom:1px solid #EEF2F6;">Amount</th>
+            </tr>
+          </thead>
           <tbody>
             ${itemRowsHtml}
           </tbody>
         </table>
-        ${renderPrimaryButtonHtml('Review Your Order', `${siteBase}/account`, 'navy')}
+        ${breakdownHtml}
+        ${renderPrimaryButtonHtml('View Order & Leave a Review', `${siteBase}/account`, 'navy')}
       `,
     });
-    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has arrived in ${payload.district}. Leave a verified review from ${siteBase}/account.`;
+    const textContent = `Hi ${payload.toName || 'there'}, your ${rawBrand} order ${payload.orderNumber} (${formatBdtEmail(payload.total)}) has been delivered in ${payload.district}. Leave a verified review at ${siteBase}/account.`;
     return { subject, htmlContent, textContent };
   }
 
@@ -644,7 +766,7 @@ export function renderBrevoEmailContent(
       payload.holdReason || 'We paused dispatch briefly to double-check your payment or delivery details.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
 
@@ -665,7 +787,7 @@ export function renderBrevoEmailContent(
           A quick pause on your order.
         </h1>
         <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
-          Hi ${toName}, we're holding order <strong style="color:#081B33;">${orderNumber}</strong> for a moment so we can get everything right before handing it to the courier.
+          Hi ${toName}, we're holding order <strong style="color:#081B33;">#${orderNumber}</strong> for a moment so we can verify details before handing it to the courier.
         </p>
         ${renderOrderProgressHtml('hold')}
         <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#78350F;line-height:1.65;">
@@ -692,7 +814,7 @@ export function renderBrevoEmailContent(
       payload.cancelReason || 'Cancelled per request or due to verification and stock checks.',
     );
     const paymentLabel = escapeHtml(formatPaymentLabel(payload.paymentMethod));
-    const itemRowsHtml = renderItemRowsHtml(payload.items);
+    const itemRowsHtml = renderItemRowsHtml(payload.items, siteBase);
     const supportPhone = escapeHtml(payload.supportPhone || branding?.supportPhone || '+880 1700-000000');
     const supportEmail = escapeHtml(payload.supportEmail || branding?.supportEmail || 'support@rodrow.com');
     const refundNote =
@@ -717,7 +839,7 @@ export function renderBrevoEmailContent(
           Your order has been cancelled.
         </h1>
         <p style="margin:0;font-size:14.5px;color:#475569;line-height:1.65;">
-          Hi ${toName}, order <strong style="color:#081B33;">${orderNumber}</strong> is now closed and will not be dispatched.
+          Hi ${toName}, order <strong style="color:#081B33;">#${orderNumber}</strong> is now closed and will not be dispatched.
         </p>
         ${renderOrderProgressHtml('cancelled')}
         <div style="background:#FFF1F2;border:1px solid #FECDD3;border-radius:12px;padding:16px 18px;margin-bottom:20px;font-size:13.5px;color:#881337;line-height:1.65;">
@@ -996,6 +1118,17 @@ export function renderBrevoEmailContent(
   return { subject, htmlContent, textContent };
 }
 
+function mapOrderItemsForEmail(items: OrderItem[]): EmailOrderItemInput[] {
+  return items.map((item) => ({
+    name: item.name,
+    ...(item.image ? { image: item.image } : {}),
+    ...(item.variant ? { variant: item.variant } : {}),
+    quantity: item.quantity,
+    unitPrice: item.unitPrice,
+    lineTotal: item.lineTotal,
+  }));
+}
+
 export function buildOrderConfirmationEmailPayload(params: {
   toEmail: string;
   toName: string;
@@ -1006,6 +1139,7 @@ export function buildOrderConfirmationEmailPayload(params: {
   deliveryCharge: number;
   codFee: number;
   discount: number;
+  couponCode?: string;
   total: number;
   district: string;
   address: string;
@@ -1023,17 +1157,12 @@ export function buildOrderConfirmationEmailPayload(params: {
     deliveryCharge: Number(params.deliveryCharge) || 0,
     codFee: Number(params.codFee) || 0,
     discount: Number(params.discount) || 0,
+    ...(params.couponCode?.trim() ? { couponCode: params.couponCode.trim() } : {}),
     total: Number(params.total) || 0,
     district: params.district.trim(),
     address: params.address.trim(),
     phone: params.phone.trim(),
-    items: params.items.map((item) => ({
-      name: item.name,
-      ...(item.variant ? { variant: item.variant } : {}),
-      quantity: item.quantity,
-      unitPrice: item.unitPrice,
-      lineTotal: item.lineTotal,
-    })),
+    items: mapOrderItemsForEmail(params.items),
   };
 }
 
@@ -1046,6 +1175,11 @@ export function buildOrderInTransitEmailPayload(params: {
   trackingCode?: string;
   district: string;
   address: string;
+  subtotal?: number;
+  deliveryCharge?: number;
+  codFee?: number;
+  discount?: number;
+  couponCode?: string;
   total: number;
   paymentMethod: PaymentMethodId;
   items: OrderItem[];
@@ -1055,19 +1189,19 @@ export function buildOrderInTransitEmailPayload(params: {
     toEmail: params.toEmail.trim(),
     toName: params.toName.trim() || 'RODROW Shopper',
     orderNumber: params.orderNumber.trim(),
-    statusLabel: params.statusLabel?.trim() || 'In Transit',
+    statusLabel: params.statusLabel?.trim() || 'Shipped',
     ...(params.courierProvider?.trim() ? { courierProvider: params.courierProvider.trim() } : {}),
     ...(params.trackingCode?.trim() ? { trackingCode: params.trackingCode.trim() } : {}),
     district: params.district.trim(),
     address: params.address.trim(),
+    ...(typeof params.subtotal === 'number' ? { subtotal: params.subtotal } : {}),
+    ...(typeof params.deliveryCharge === 'number' ? { deliveryCharge: params.deliveryCharge } : {}),
+    ...(typeof params.codFee === 'number' ? { codFee: params.codFee } : {}),
+    ...(typeof params.discount === 'number' ? { discount: params.discount } : {}),
+    ...(params.couponCode?.trim() ? { couponCode: params.couponCode.trim() } : {}),
     total: Number(params.total) || 0,
     paymentMethod: params.paymentMethod,
-    items: params.items.map((item) => ({
-      name: item.name,
-      ...(item.variant ? { variant: item.variant } : {}),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal,
-    })),
+    items: mapOrderItemsForEmail(params.items),
   };
 }
 
@@ -1076,6 +1210,11 @@ export function buildOrderDeliveredEmailPayload(params: {
   toName: string;
   orderNumber: string;
   district: string;
+  subtotal?: number;
+  deliveryCharge?: number;
+  codFee?: number;
+  discount?: number;
+  couponCode?: string;
   total: number;
   paymentMethod: PaymentMethodId;
   items: OrderItem[];
@@ -1086,14 +1225,14 @@ export function buildOrderDeliveredEmailPayload(params: {
     toName: params.toName.trim() || 'RODROW Shopper',
     orderNumber: params.orderNumber.trim(),
     district: params.district.trim(),
+    ...(typeof params.subtotal === 'number' ? { subtotal: params.subtotal } : {}),
+    ...(typeof params.deliveryCharge === 'number' ? { deliveryCharge: params.deliveryCharge } : {}),
+    ...(typeof params.codFee === 'number' ? { codFee: params.codFee } : {}),
+    ...(typeof params.discount === 'number' ? { discount: params.discount } : {}),
+    ...(params.couponCode?.trim() ? { couponCode: params.couponCode.trim() } : {}),
     total: Number(params.total) || 0,
     paymentMethod: params.paymentMethod,
-    items: params.items.map((item) => ({
-      name: item.name,
-      ...(item.variant ? { variant: item.variant } : {}),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal,
-    })),
+    items: mapOrderItemsForEmail(params.items),
   };
 }
 
@@ -1120,12 +1259,7 @@ export function buildOrderOnHoldEmailPayload(params: {
     paymentMethod: params.paymentMethod,
     ...(params.supportPhone?.trim() ? { supportPhone: params.supportPhone.trim() } : {}),
     ...(params.supportEmail?.trim() ? { supportEmail: params.supportEmail.trim() } : {}),
-    items: params.items.map((item) => ({
-      name: item.name,
-      ...(item.variant ? { variant: item.variant } : {}),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal,
-    })),
+    items: mapOrderItemsForEmail(params.items),
   };
 }
 
@@ -1154,12 +1288,7 @@ export function buildOrderCancelledEmailPayload(params: {
     ...(params.paymentStatus ? { paymentStatus: params.paymentStatus } : {}),
     ...(params.supportPhone?.trim() ? { supportPhone: params.supportPhone.trim() } : {}),
     ...(params.supportEmail?.trim() ? { supportEmail: params.supportEmail.trim() } : {}),
-    items: params.items.map((item) => ({
-      name: item.name,
-      ...(item.variant ? { variant: item.variant } : {}),
-      quantity: item.quantity,
-      lineTotal: item.lineTotal,
-    })),
+    items: mapOrderItemsForEmail(params.items),
   };
 }
 
@@ -1293,7 +1422,7 @@ const SAMPLE_ITEMS: OrderItem[] = [
   {
     productId: 'sample-watch',
     name: 'RODROW Pulse AMOLED Smartwatch',
-    image: '',
+    image: '/src/assets/images/product_smartwatch_pro_1797511595020.jpg',
     variant: 'Matte Black',
     unitPrice: 2490,
     quantity: 1,
@@ -1307,7 +1436,7 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
       type: 'order_confirmation',
       label: 'Order Confirmation',
       category: 'Orders',
-      description: 'Sent automatically right after checkout with itemized receipt, delivery charge, and COD/Send Money totals.',
+      description: 'Sent automatically right after checkout with product thumbnails, discount details, and COD/Send Money totals.',
       createSamplePayload: ({ toEmail, toName }) =>
         buildOrderConfirmationEmailPayload({
           toEmail,
@@ -1317,8 +1446,9 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
           subtotal: 2490,
           deliveryCharge: 60,
           codFee: 5,
-          discount: 0,
-          total: 2555,
+          discount: 249,
+          couponCode: 'RODROW10',
+          total: 2306,
           district: 'Dhaka',
           address: 'House 14, Road 11, Banani',
           phone: '01712345678',
@@ -1329,7 +1459,7 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
       type: 'order_in_transit',
       label: 'Order Shipped / In Transit',
       category: 'Orders',
-      description: 'Sent when an order moves to Shipped or Out for Delivery with courier partner and consignment code.',
+      description: 'Sent when an order moves to Shipped or Out for Delivery with Track button, courier, consignment ID, and item cards.',
       createSamplePayload: ({ toEmail, toName, orderNumber, courierProvider, trackingCode }) =>
         buildOrderInTransitEmailPayload({
           toEmail,
@@ -1340,7 +1470,11 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
           trackingCode: trackingCode || 'PT-998812',
           district: 'Dhaka',
           address: 'House 14, Road 11, Banani',
-          total: 2555,
+          subtotal: 2490,
+          deliveryCharge: 60,
+          discount: 249,
+          couponCode: 'RODROW10',
+          total: 2301,
           paymentMethod: 'bkash',
           items: SAMPLE_ITEMS,
         }),
@@ -1349,14 +1483,19 @@ export function getEmailTemplateCatalog(): EmailTemplateMeta[] {
       type: 'order_delivered',
       label: 'Order Delivered',
       category: 'Orders',
-      description: 'Sent once an order is marked Delivered, inviting the buyer to post a verified review.',
+      description: 'Sent once an order is marked Delivered with full item summary and review invite.',
       createSamplePayload: ({ toEmail, toName, orderNumber }) =>
         buildOrderDeliveredEmailPayload({
           toEmail,
           toName: toName || 'Tanvir Ahmed',
           orderNumber: orderNumber || 'RDR-104281',
           district: 'Dhaka',
-          total: 2555,
+          subtotal: 2490,
+          deliveryCharge: 60,
+          codFee: 5,
+          discount: 249,
+          couponCode: 'RODROW10',
+          total: 2306,
           paymentMethod: 'cod',
           items: SAMPLE_ITEMS,
         }),
@@ -1558,6 +1697,16 @@ export async function sendTransactionalEmail(
     supportEmail: brevoConfig?.supportEmail,
     supportAddress: brevoConfig?.supportAddress,
   });
+
+  const candidateSupport = normalizeBrevoSenderEmail(brevoConfig?.supportEmail || '');
+  const senderDomain = senderEmail.split('@')[1]?.toLowerCase() || '';
+  const isUnconfiguredDefaultSupport =
+    candidateSupport === 'support@rodrow.com' && senderDomain !== 'rodrow.com';
+  const replyToEmail =
+    candidateSupport && isDeliverableCustomerEmail(candidateSupport) && !isUnconfiguredDefaultSupport
+      ? candidateSupport
+      : senderEmail;
+
   const timeoutMs = options?.timeoutMs ?? 10000;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -1574,6 +1723,10 @@ export async function sendTransactionalEmail(
         sender: {
           name: senderName,
           email: senderEmail,
+        },
+        replyTo: {
+          name: senderName,
+          email: replyToEmail,
         },
         to: [
           {

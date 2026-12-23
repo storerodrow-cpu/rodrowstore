@@ -6,22 +6,31 @@ import {
   Eye,
   Mail,
   Monitor,
+  Package,
   RefreshCw,
+  Search,
   Send,
   Settings as SettingsIcon,
   Smartphone,
   Sparkles,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
-import { collection, getDocs, limit, query } from 'firebase/firestore';
+import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { useAuth } from '../hooks/useAuth';
 import { useStoreSettings } from '../hooks/useSettings';
 import { recordAuditLog } from '../hooks/useStoreExtras';
 import {
   buildCustomManualEmailPayload,
+  buildOrderCancelledEmailPayload,
+  buildOrderConfirmationEmailPayload,
+  buildOrderDeliveredEmailPayload,
+  buildOrderInTransitEmailPayload,
+  buildOrderOnHoldEmailPayload,
   getEmailTemplateCatalog,
   isDeliverableCustomerEmail,
   renderBrevoEmailContent,
+  type EmailTemplateMeta,
+  type TransactionalEmailPayload,
   type TransactionalEmailType,
 } from '../lib/email';
 import {
@@ -32,13 +41,15 @@ import {
   type ServerEmailStatus,
 } from '../lib/emailClient';
 import { normalizeBrevoSenderEmail } from '../lib/env';
+import { formatBDT } from '../lib/format';
 import { db } from '../lib/firebase';
 import { isSafeEmbeddedHref } from '../lib/sanitizeHtml';
 import { useToastStore } from '../store/toastStore';
-import type { UserProfile } from '../types/store';
+import type { Order, UserProfile } from '../types/store';
 
-type EmailHubTab = 'compose' | 'templates';
+type EmailHubTab = 'templates' | 'compose';
 type PreviewWidth = 'desktop' | 'mobile';
+type TemplateCategoryFilter = 'All' | EmailTemplateMeta['category'];
 
 const MANUAL_PRESETS = [
   {
@@ -130,7 +141,27 @@ export default function AdminEmails() {
     },
   });
 
-  const [tab, setTab] = useState<EmailHubTab>('compose');
+  const { data: recentOrders = [] } = useQuery<Order[]>({
+    queryKey: ['admin-email-recent-orders', isAdmin],
+    enabled: isAdmin,
+    queryFn: async () => {
+      const snap = await getDocs(query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(40)));
+      return snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
+    },
+  });
+
+  const templateCatalog = useMemo(() => getEmailTemplateCatalog(), []);
+
+  const initialTabParam = searchParams.get('tab');
+  const initialTemplateParam = searchParams.get('template') as TransactionalEmailType | null;
+  const validInitialTemplate =
+    initialTemplateParam && templateCatalog.some((t) => t.type === initialTemplateParam)
+      ? initialTemplateParam
+      : 'order_confirmation';
+
+  const [tab, setTab] = useState<EmailHubTab>(() =>
+    initialTabParam === 'compose' ? 'compose' : 'templates',
+  );
   const [previewWidth, setPreviewWidth] = useState<PreviewWidth>('desktop');
 
   const emailBranding = useMemo(
@@ -158,21 +189,14 @@ export default function AdminEmails() {
   const [sendingManual, setSendingManual] = useState(false);
   const [manualFeedback, setManualFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
-  useEffect(() => {
-    const qTo = searchParams.get('to');
-    const qName = searchParams.get('name');
-    const qOrder = searchParams.get('order');
-    if (qTo) setToEmail(qTo);
-    if (qName) setToName(qName);
-    if (qOrder) setOrderNumber(qOrder);
-  }, [searchParams]);
-
-  // Template Preview & Tester State
-  const templateCatalog = useMemo(() => getEmailTemplateCatalog(), []);
-  const [selectedTemplate, setSelectedTemplate] = useState<TransactionalEmailType>('order_on_hold');
-  const [testRecipient, setTestRecipient] = useState('');
-  const [testRecipientName, setTestRecipientName] = useState('RODROW Tester');
-  const [testOrderNum, setTestOrderNum] = useState('RDR-104281');
+  // All 13 Templates Explorer & Sender State
+  const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryFilter>('All');
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState<TransactionalEmailType>(validInitialTemplate);
+  const [selectedOrderNumber, setSelectedOrderNumber] = useState(() => searchParams.get('order') || '');
+  const [testRecipient, setTestRecipient] = useState(() => searchParams.get('to') || '');
+  const [testRecipientName, setTestRecipientName] = useState(() => searchParams.get('name') || 'RODROW Shopper');
+  const [testOrderNum, setTestOrderNum] = useState(() => searchParams.get('order') || 'RDR-104281');
   const [testReasonNote, setTestReasonNote] = useState(
     'Please verify your bKash TrxID or alternative contact number so we can dispatch immediately.',
   );
@@ -182,10 +206,84 @@ export default function AdminEmails() {
   const [templateFeedback, setTemplateFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    const qTab = searchParams.get('tab');
+    const qTpl = searchParams.get('template') as TransactionalEmailType | null;
+    const qTo = searchParams.get('to');
+    const qName = searchParams.get('name');
+    const qOrder = searchParams.get('order');
+
+    if (qTab === 'compose' || qTab === 'templates') setTab(qTab);
+    if (qTpl && templateCatalog.some((t) => t.type === qTpl)) {
+      setSelectedTemplate(qTpl);
+    }
+    if (qTo) {
+      setToEmail(qTo);
+      setTestRecipient(qTo);
+    }
+    if (qName) {
+      setToName(qName);
+      setTestRecipientName(qName);
+    }
+    if (qOrder) {
+      setOrderNumber(qOrder);
+      setTestOrderNum(qOrder);
+      setSelectedOrderNumber(qOrder);
+    }
+  }, [searchParams, templateCatalog]);
+
+  useEffect(() => {
     if (!testRecipient && user?.email) {
       setTestRecipient(user.email);
     }
   }, [user?.email, testRecipient]);
+
+  const linkedOrder = useMemo(
+    () => recentOrders.find((o) => o.orderNumber === selectedOrderNumber) || null,
+    [recentOrders, selectedOrderNumber],
+  );
+
+  // Sync recipient / courier details when picking a real order from the dropdown
+  const handleSelectRealOrder = (ordNum: string) => {
+    setSelectedOrderNumber(ordNum);
+    setTemplateFeedback(null);
+    const ord = recentOrders.find((o) => o.orderNumber === ordNum);
+    if (!ord) return;
+    setTestOrderNum(ord.orderNumber);
+    setTestRecipientName(ord.customerName || 'Valued Customer');
+    if (ord.courierProvider) setTestCourier(ord.courierProvider);
+    if (ord.trackingCode) setTestTrackingCode(ord.trackingCode);
+    if (ord.statusReason) setTestReasonNote(ord.statusReason);
+    const buyer = customers.find((c) => c.uid === ord.uid);
+    if (buyer?.email && isDeliverableCustomerEmail(buyer.email)) {
+      setTestRecipient(buyer.email);
+    }
+  };
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<TemplateCategoryFilter, number> = {
+      All: templateCatalog.length,
+      Orders: 0,
+      Account: 0,
+      Admin: 0,
+    };
+    for (const t of templateCatalog) {
+      counts[t.category] = (counts[t.category] || 0) + 1;
+    }
+    return counts;
+  }, [templateCatalog]);
+
+  const filteredTemplates = useMemo(() => {
+    const q = templateSearch.trim().toLowerCase();
+    return templateCatalog.filter((t) => {
+      if (categoryFilter !== 'All' && t.category !== categoryFilter) return false;
+      if (!q) return true;
+      return (
+        t.label.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q)
+      );
+    });
+  }, [templateCatalog, categoryFilter, templateSearch]);
 
   const manualPayload = useMemo(
     () =>
@@ -213,28 +311,123 @@ export default function AdminEmails() {
     [templateCatalog, selectedTemplate],
   );
 
-  const activeTemplatePayload = useMemo(
-    () =>
-      activeTemplateMeta.createSamplePayload({
-        toEmail: testRecipient.trim() || user?.email || 'preview@rodrow.com',
-        toName: testRecipientName.trim() || 'Tanvir Ahmed',
-        orderNumber: testOrderNum.trim() || 'RDR-104281',
-        note: testReasonNote.trim(),
-        courierProvider: testCourier,
-        trackingCode: testTrackingCode.trim(),
-        triggeredBy: user?.email || 'Admin Email Center',
-      }),
-    [
-      activeTemplateMeta,
-      testRecipient,
-      testRecipientName,
-      testOrderNum,
-      testReasonNote,
-      testCourier,
-      testTrackingCode,
-      user?.email,
-    ],
-  );
+  const activeTemplatePayload = useMemo((): TransactionalEmailPayload => {
+    const recipientEmail = testRecipient.trim() || user?.email || 'preview@rodrow.com';
+    const recipientName = testRecipientName.trim() || linkedOrder?.customerName || 'Tanvir Ahmed';
+
+    if (linkedOrder) {
+      if (activeTemplateMeta.type === 'order_confirmation') {
+        return buildOrderConfirmationEmailPayload({
+          toEmail: recipientEmail,
+          toName: recipientName,
+          orderNumber: linkedOrder.orderNumber,
+          paymentMethod: linkedOrder.paymentMethod,
+          trxId: linkedOrder.trxId,
+          subtotal: linkedOrder.subtotal,
+          deliveryCharge: linkedOrder.deliveryCharge,
+          codFee: linkedOrder.codFee ?? 0,
+          discount: linkedOrder.discount,
+          couponCode: linkedOrder.couponCode,
+          total: linkedOrder.total,
+          district: linkedOrder.district,
+          address: linkedOrder.address,
+          phone: linkedOrder.phone,
+          items: linkedOrder.items,
+        });
+      }
+      if (activeTemplateMeta.type === 'order_in_transit') {
+        return buildOrderInTransitEmailPayload({
+          toEmail: recipientEmail,
+          toName: recipientName,
+          orderNumber: linkedOrder.orderNumber,
+          statusLabel: linkedOrder.status === 'out_for_delivery' ? 'Out for Delivery' : 'Shipped',
+          courierProvider: testCourier || linkedOrder.courierProvider || 'Pathao',
+          trackingCode: testTrackingCode.trim() || linkedOrder.trackingCode || undefined,
+          district: linkedOrder.district,
+          address: linkedOrder.address,
+          subtotal: linkedOrder.subtotal,
+          deliveryCharge: linkedOrder.deliveryCharge,
+          codFee: linkedOrder.codFee,
+          discount: linkedOrder.discount,
+          couponCode: linkedOrder.couponCode,
+          total: linkedOrder.total,
+          paymentMethod: linkedOrder.paymentMethod,
+          items: linkedOrder.items,
+        });
+      }
+      if (activeTemplateMeta.type === 'order_delivered') {
+        return buildOrderDeliveredEmailPayload({
+          toEmail: recipientEmail,
+          toName: recipientName,
+          orderNumber: linkedOrder.orderNumber,
+          district: linkedOrder.district,
+          subtotal: linkedOrder.subtotal,
+          deliveryCharge: linkedOrder.deliveryCharge,
+          codFee: linkedOrder.codFee,
+          discount: linkedOrder.discount,
+          couponCode: linkedOrder.couponCode,
+          total: linkedOrder.total,
+          paymentMethod: linkedOrder.paymentMethod,
+          items: linkedOrder.items,
+        });
+      }
+      if (activeTemplateMeta.type === 'order_on_hold') {
+        return buildOrderOnHoldEmailPayload({
+          toEmail: recipientEmail,
+          toName: recipientName,
+          orderNumber: linkedOrder.orderNumber,
+          holdReason:
+            testReasonNote.trim() ||
+            linkedOrder.statusReason ||
+            'Please confirm your TrxID or delivery number so we can dispatch your parcel.',
+          total: linkedOrder.total,
+          paymentMethod: linkedOrder.paymentMethod,
+          supportPhone: settings?.supportPhone,
+          supportEmail: settings?.supportEmail,
+          items: linkedOrder.items,
+        });
+      }
+      if (activeTemplateMeta.type === 'order_cancelled') {
+        return buildOrderCancelledEmailPayload({
+          toEmail: recipientEmail,
+          toName: recipientName,
+          orderNumber: linkedOrder.orderNumber,
+          cancelReason:
+            testReasonNote.trim() ||
+            linkedOrder.statusReason ||
+            'Cancelled by store administration or per customer request.',
+          total: linkedOrder.total,
+          paymentMethod: linkedOrder.paymentMethod,
+          paymentStatus: linkedOrder.paymentStatus,
+          supportPhone: settings?.supportPhone,
+          supportEmail: settings?.supportEmail,
+          items: linkedOrder.items,
+        });
+      }
+    }
+
+    return activeTemplateMeta.createSamplePayload({
+      toEmail: recipientEmail,
+      toName: recipientName,
+      orderNumber: testOrderNum.trim() || 'RDR-104281',
+      note: testReasonNote.trim(),
+      courierProvider: testCourier,
+      trackingCode: testTrackingCode.trim(),
+      triggeredBy: user?.email || 'Admin Email Center',
+    });
+  }, [
+    activeTemplateMeta,
+    linkedOrder,
+    testRecipient,
+    testRecipientName,
+    testOrderNum,
+    testReasonNote,
+    testCourier,
+    testTrackingCode,
+    settings?.supportPhone,
+    settings?.supportEmail,
+    user?.email,
+  ]);
 
   const activeTemplatePreview = useMemo(
     () => renderBrevoEmailContent(activeTemplatePayload, effectiveSenderName, emailBranding),
@@ -314,7 +507,7 @@ export default function AdminEmails() {
     setTemplateFeedback(null);
     const recipient = (testRecipient || user?.email || '').trim();
     if (!isDeliverableCustomerEmail(recipient)) {
-      setTemplateFeedback({ kind: 'error', text: 'Enter a valid test recipient email address.' });
+      setTemplateFeedback({ kind: 'error', text: 'Enter a valid recipient email address.' });
       return;
     }
     if (!brevoReady) {
@@ -323,7 +516,7 @@ export default function AdminEmails() {
         text: !serverStatus?.apiReachable
           ? 'Email backend (/api/email/send) is not reachable on this published site. Deploy as a full-stack Node server (npm run build && npm start).'
           : !hasServerApiKey
-            ? 'BREVO_API_KEY is missing in this published server environment. Add BREVO_API_KEY & BREVO_SENDER_EMAIL in your Publish / hosting environment variables and redeploy.'
+            ? 'BREVO_API_KEY is missing in this published server environment. Add BREVO_API_KEY & BREVO_SENDER_EMAIL in your Publish / hosting environment variables and republish.'
             : 'Set BREVO_SENDER_EMAIL on the server or fill in Sender Email Override under Store Settings.',
       });
       return;
@@ -342,21 +535,28 @@ export default function AdminEmails() {
       );
 
       if (result.sent) {
+        await recordAuditLog({
+          actorUid: user?.uid || 'admin',
+          actorEmail: user?.email || 'admin',
+          action: 'TEMPLATE_EMAIL_SENT',
+          target: recipient,
+          details: `template=${activeTemplateMeta.type}${linkedOrder ? `, order=${linkedOrder.orderNumber}` : ''}`,
+        });
         setTemplateFeedback({
           kind: 'success',
-          text: `"${activeTemplateMeta.label}" test email sent to ${recipient}.`,
+          text: `"${activeTemplateMeta.label}" email sent to ${recipient} via Brevo.`,
         });
-        pushToast(`Sent "${activeTemplateMeta.label}" test to ${recipient}`, 'success');
+        pushToast(`Sent "${activeTemplateMeta.label}" to ${recipient}`, 'success');
       } else {
         setTemplateFeedback({
           kind: 'error',
-          text: result.reason || 'Failed to send test email via Brevo.',
+          text: result.reason || 'Failed to send email via Brevo.',
         });
       }
     } catch (err) {
       setTemplateFeedback({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Network error sending test email.',
+        text: err instanceof Error ? err.message : 'Network error sending email.',
       });
     } finally {
       setSendingTemplateTest(false);
@@ -369,21 +569,11 @@ export default function AdminEmails() {
         <div>
           <h1 className="text-xl font-bold text-[#081B33]">Emails &amp; Templates</h1>
           <p className="text-xs text-slate-500">
-            Send manual customer emails, preview every RODROW HTML template safely, and run live Brevo test sends.
+            Browse all {templateCatalog.length} RODROW Brevo templates, load real order data, or compose custom customer notices.
           </p>
         </div>
 
         <div className="inline-flex rounded-lg bg-slate-200/70 p-1 text-xs font-semibold">
-          <button
-            type="button"
-            onClick={() => setTab('compose')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md cursor-pointer transition-colors ${
-              tab === 'compose' ? 'bg-white text-[#081B33] shadow-xs' : 'text-slate-600 hover:text-[#081B33]'
-            }`}
-          >
-            <Mail className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span>Manual Email</span>
-          </button>
           <button
             type="button"
             onClick={() => setTab('templates')}
@@ -392,7 +582,17 @@ export default function AdminEmails() {
             }`}
           >
             <Eye className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span>Test Templates</span>
+            <span>All Templates ({templateCatalog.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('compose')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md cursor-pointer transition-colors ${
+              tab === 'compose' ? 'bg-white text-[#081B33] shadow-xs' : 'text-slate-600 hover:text-[#081B33]'
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5 text-[#FF5500]" />
+            <span>Manual Composer</span>
           </button>
         </div>
       </div>
@@ -486,15 +686,296 @@ export default function AdminEmails() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-[11px] text-slate-600 leading-relaxed">
-          <strong className="text-[#081B33]">Auth verification &amp; reset links:</strong>{' '}
-          Signup welcome emails and all order updates send directly via Brevo on the server. To also deliver Firebase&apos;s own verification, password reset, and email-change links from Brevo, enable Custom SMTP in{' '}
-          <strong>Firebase Console → Authentication → Templates → SMTP Settings</strong> using{' '}
-          <code className="font-mono text-[#081B33]">smtp-relay.brevo.com:587</code>.
-        </div>
+        {(liveCheck?.freeWebmailSender ?? serverStatus?.live?.freeWebmailSender) && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-[11px] text-amber-900 leading-relaxed">
+            <strong>Spam-folder warning (free webmail sender):</strong> Sending through Brevo from a free{' '}
+            <code className="font-mono">@gmail.com</code> / <code className="font-mono">@yahoo.com</code> address fails strict DMARC alignment on Gmail/Yahoo inboxes and may land in Spam. For reliable primary-inbox delivery, add and verify a custom domain (e.g.{' '}
+            <code className="font-mono">orders@yourdomain.com</code>) with DKIM &amp; DMARC in{' '}
+            <strong>Brevo → Senders, Domains &amp; Dedicated IPs → Domains</strong>.
+          </div>
+        )}
       </div>
 
-      {/* TAB 1: MANUAL EMAIL COMPOSER */}
+      {/* TAB 1: ALL 13 TEMPLATES GALLERY + LIVE ORDER PREVIEW & SEND */}
+      {tab === 'templates' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+          <div className="xl:col-span-5 space-y-4">
+            <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#081B33]">
+                  1. All Web Email Templates ({filteredTemplates.length}/{templateCatalog.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('compose')}
+                  className="text-[11px] font-semibold text-[#FF5500] hover:underline cursor-pointer"
+                >
+                  Open Custom Composer →
+                </button>
+              </div>
+
+              {/* Category Filter Pills + Search */}
+              <div className="flex flex-wrap gap-1.5">
+                {(['All', 'Orders', 'Account', 'Admin'] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                      categoryFilter === cat
+                        ? 'bg-[#081B33] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {cat} ({categoryCounts[cat]})
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={templateSearch}
+                  onChange={(e) => setTemplateSearch(e.target.value)}
+                  placeholder="Filter templates (e.g. shipped, welcome, hold, verify)..."
+                  className="w-full h-8 pl-8 pr-3 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:outline-none focus:border-[#FF5500]"
+                />
+              </div>
+
+              {/* Full Un-cramped Template Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2">
+                {filteredTemplates.map((tpl) => {
+                  const active = tpl.type === selectedTemplate;
+                  return (
+                    <button
+                      key={tpl.type}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTemplate(tpl.type);
+                        setTemplateFeedback(null);
+                      }}
+                      className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#FF5500] bg-orange-50/70 ring-1 ring-[#FF5500]/30'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#081B33]">{tpl.label}</span>
+                        <span
+                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+                            tpl.category === 'Orders'
+                              ? 'bg-orange-100 text-[#C2410C]'
+                              : tpl.category === 'Account'
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {tpl.category}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">{tpl.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-bold text-[#081B33]">2. Fill Parameters or Real Order &amp; Send</h2>
+                {linkedOrder && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedOrderNumber('')}
+                    className="text-[11px] font-semibold text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Clear order
+                  </button>
+                )}
+              </div>
+
+              {recentOrders.length > 0 && activeTemplateMeta.category === 'Orders' && (
+                <div className="space-y-1 p-2.5 rounded-lg bg-slate-50 border border-slate-200">
+                  <label htmlFor="tpl-real-order" className="flex items-center gap-1.5 text-[11px] font-semibold text-[#081B33]">
+                    <Package className="w-3.5 h-3.5 text-[#FF5500]" />
+                    <span>Load Real Store Order (optional)</span>
+                  </label>
+                  <select
+                    id="tpl-real-order"
+                    value={selectedOrderNumber}
+                    onChange={(e) => handleSelectRealOrder(e.target.value)}
+                    className="w-full h-9 px-2.5 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="">Use sample Daraz-style order items...</option>
+                    {recentOrders.map((ord) => (
+                      <option key={ord.id} value={ord.orderNumber}>
+                        {ord.orderNumber} — {ord.customerName} ({formatBDT(ord.total)}) [{ord.status}]
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label htmlFor="tpl-test-email" className="block text-xs font-medium text-slate-700">
+                    Recipient Email
+                  </label>
+                  <input
+                    id="tpl-test-email"
+                    type="email"
+                    value={testRecipient}
+                    onChange={(e) => setTestRecipient(e.target.value)}
+                    placeholder={user?.email || 'storerodrow@gmail.com'}
+                    className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="tpl-test-name" className="block text-xs font-medium text-slate-700">
+                    Customer Name
+                  </label>
+                  <input
+                    id="tpl-test-name"
+                    type="text"
+                    value={testRecipientName}
+                    onChange={(e) => setTestRecipientName(e.target.value)}
+                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="tpl-test-order" className="block text-xs font-medium text-slate-700">
+                    Order #
+                  </label>
+                  <input
+                    id="tpl-test-order"
+                    type="text"
+                    value={testOrderNum}
+                    onChange={(e) => setTestOrderNum(e.target.value)}
+                    className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="tpl-test-courier" className="block text-xs font-medium text-slate-700">
+                    Courier / Tracking
+                  </label>
+                  <div className="flex gap-1.5">
+                    <select
+                      id="tpl-test-courier"
+                      value={testCourier}
+                      onChange={(e) => setTestCourier(e.target.value)}
+                      className="h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
+                    >
+                      <option value="Pathao">Pathao</option>
+                      <option value="Steadfast">Steadfast</option>
+                      <option value="RedX">RedX</option>
+                      <option value="Own Rider">Own Rider</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={testTrackingCode}
+                      onChange={(e) => setTestTrackingCode(e.target.value)}
+                      aria-label="Tracking code"
+                      className="w-full h-9 px-2 text-xs font-mono border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="tpl-test-note" className="block text-xs font-medium text-slate-700">
+                  Hold / Cancel / Custom Reason
+                </label>
+                <textarea
+                  id="tpl-test-note"
+                  rows={2}
+                  value={testReasonNote}
+                  onChange={(e) => setTestReasonNote(e.target.value)}
+                  className="w-full p-2.5 text-xs border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              {templateFeedback && (
+                <div
+                  role="status"
+                  className={`p-3 rounded-lg text-xs border ${
+                    templateFeedback.kind === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-800'
+                  }`}
+                >
+                  {templateFeedback.text}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={sendingTemplateTest}
+                onClick={() => void handleSendTemplateTest()}
+                className="w-full h-10 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5 text-[#FF5500]" />
+                <span>
+                  {sendingTemplateTest
+                    ? 'Sending via Brevo...'
+                    : linkedOrder
+                      ? `Send "${activeTemplateMeta.label}" for ${linkedOrder.orderNumber}`
+                      : `Send "${activeTemplateMeta.label}" Email`}
+                </span>
+              </button>
+            </section>
+          </div>
+
+          {/* Template Sandboxed Preview */}
+          <div className="xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden xl:sticky xl:top-20">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] text-slate-500">
+                  {activeTemplateMeta.category} Template{linkedOrder ? ` · Using Order ${linkedOrder.orderNumber}` : ''} · Subject
+                </p>
+                <p className="text-xs font-bold text-[#081B33] truncate">{activeTemplatePreview.subject}</p>
+              </div>
+              <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPreviewWidth('desktop')}
+                  aria-label="Desktop template preview"
+                  className={`p-1.5 rounded cursor-pointer ${previewWidth === 'desktop' ? 'bg-[#081B33] text-white' : 'text-slate-500'}`}
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewWidth('mobile')}
+                  aria-label="Mobile template preview"
+                  className={`p-1.5 rounded cursor-pointer ${previewWidth === 'mobile' ? 'bg-[#081B33] text-white' : 'text-slate-500'}`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-slate-100 p-4 flex justify-center">
+              <iframe
+                title={`Preview of ${activeTemplateMeta.label}`}
+                sandbox=""
+                srcDoc={activeTemplatePreview.htmlContent}
+                className={`bg-white border border-slate-200 rounded-lg transition-all ${
+                  previewWidth === 'mobile' ? 'w-[375px]' : 'w-full'
+                } h-[640px]`}
+              />
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-600">
+              <span className="font-semibold text-[#081B33]">Plain-text fallback: </span>
+              {activeTemplatePreview.textContent}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: MANUAL EMAIL COMPOSER */}
       {tab === 'compose' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           <form
@@ -502,7 +983,7 @@ export default function AdminEmails() {
             className="xl:col-span-6 bg-white border border-slate-200 rounded-xl p-5 space-y-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-bold text-[#081B33]">Compose Customer Email</h2>
+              <h2 className="text-sm font-bold text-[#081B33]">Compose Custom Customer Email</h2>
               <div className="flex flex-wrap items-center gap-1.5">
                 {MANUAL_PRESETS.map((preset) => (
                   <button
@@ -731,195 +1212,6 @@ export default function AdminEmails() {
                   previewWidth === 'mobile' ? 'w-[375px]' : 'w-full'
                 } h-[560px]`}
               />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: TEST ALL TEMPLATES */}
-      {tab === 'templates' && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-          <div className="xl:col-span-5 space-y-4">
-            <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-              <h2 className="text-sm font-bold text-[#081B33]">1. Choose Any Template</h2>
-              <div className="space-y-1.5 max-h-[340px] overflow-y-auto pr-1">
-                {templateCatalog.map((tpl) => {
-                  const active = tpl.type === selectedTemplate;
-                  return (
-                    <button
-                      key={tpl.type}
-                      type="button"
-                      onClick={() => {
-                        setSelectedTemplate(tpl.type);
-                        setTemplateFeedback(null);
-                      }}
-                      className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer ${
-                        active
-                          ? 'border-[#FF5500] bg-orange-50/60'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-[#081B33]">{tpl.label}</span>
-                        <span className="text-[10px] font-mono text-slate-500">{tpl.category}</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1 line-clamp-2">{tpl.description}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
-              <h2 className="text-sm font-bold text-[#081B33]">2. Test Parameters &amp; Send</h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <label htmlFor="tpl-test-email" className="block text-xs font-medium text-slate-700">
-                    Test Recipient Email
-                  </label>
-                  <input
-                    id="tpl-test-email"
-                    type="email"
-                    value={testRecipient}
-                    onChange={(e) => setTestRecipient(e.target.value)}
-                    placeholder={user?.email || 'storerodrow@gmail.com'}
-                    className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="tpl-test-name" className="block text-xs font-medium text-slate-700">
-                    Sample Customer Name
-                  </label>
-                  <input
-                    id="tpl-test-name"
-                    type="text"
-                    value={testRecipientName}
-                    onChange={(e) => setTestRecipientName(e.target.value)}
-                    className="w-full h-9 px-3 text-xs border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="tpl-test-order" className="block text-xs font-medium text-slate-700">
-                    Sample Order #
-                  </label>
-                  <input
-                    id="tpl-test-order"
-                    type="text"
-                    value={testOrderNum}
-                    onChange={(e) => setTestOrderNum(e.target.value)}
-                    className="w-full h-9 px-3 text-xs font-mono border border-slate-300 rounded-lg"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="tpl-test-courier" className="block text-xs font-medium text-slate-700">
-                    Courier / Tracking
-                  </label>
-                  <div className="flex gap-1.5">
-                    <select
-                      id="tpl-test-courier"
-                      value={testCourier}
-                      onChange={(e) => setTestCourier(e.target.value)}
-                      className="h-9 px-2 text-xs border border-slate-300 rounded-lg bg-white"
-                    >
-                      <option value="Pathao">Pathao</option>
-                      <option value="Steadfast">Steadfast</option>
-                      <option value="RedX">RedX</option>
-                    </select>
-                    <input
-                      type="text"
-                      value={testTrackingCode}
-                      onChange={(e) => setTestTrackingCode(e.target.value)}
-                      aria-label="Sample tracking code"
-                      className="w-full h-9 px-2 text-xs font-mono border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="tpl-test-note" className="block text-xs font-medium text-slate-700">
-                  Sample Hold / Cancel / Custom Reason
-                </label>
-                <textarea
-                  id="tpl-test-note"
-                  rows={2}
-                  value={testReasonNote}
-                  onChange={(e) => setTestReasonNote(e.target.value)}
-                  className="w-full p-2.5 text-xs border border-slate-300 rounded-lg"
-                />
-              </div>
-
-              {templateFeedback && (
-                <div
-                  role="status"
-                  className={`p-3 rounded-lg text-xs border ${
-                    templateFeedback.kind === 'success'
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}
-                >
-                  {templateFeedback.text}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={sendingTemplateTest}
-                onClick={() => void handleSendTemplateTest()}
-                className="w-full h-10 rounded-lg bg-[#081B33] text-white text-xs font-semibold hover:bg-[#102A4C] disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5 text-[#FF5500]" />
-                <span>
-                  {sendingTemplateTest ? 'Sending Test Email...' : `Send "${activeTemplateMeta.label}" Test`}
-                </span>
-              </button>
-            </section>
-          </div>
-
-          {/* Template Sandboxed Preview */}
-          <div className="xl:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-[11px] text-slate-500">
-                  {activeTemplateMeta.category} Template · Subject
-                </p>
-                <p className="text-xs font-bold text-[#081B33] truncate">{activeTemplatePreview.subject}</p>
-              </div>
-              <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPreviewWidth('desktop')}
-                  aria-label="Desktop template preview"
-                  className={`p-1.5 rounded cursor-pointer ${previewWidth === 'desktop' ? 'bg-[#081B33] text-white' : 'text-slate-500'}`}
-                >
-                  <Monitor className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPreviewWidth('mobile')}
-                  aria-label="Mobile template preview"
-                  className={`p-1.5 rounded cursor-pointer ${previewWidth === 'mobile' ? 'bg-[#081B33] text-white' : 'text-slate-500'}`}
-                >
-                  <Smartphone className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="bg-slate-100 p-4 flex justify-center">
-              <iframe
-                title={`Preview of ${activeTemplateMeta.label}`}
-                sandbox=""
-                srcDoc={activeTemplatePreview.htmlContent}
-                className={`bg-white border border-slate-200 rounded-lg transition-all ${
-                  previewWidth === 'mobile' ? 'w-[375px]' : 'w-full'
-                } h-[600px]`}
-              />
-            </div>
-
-            <div className="px-4 py-3 border-t border-slate-200 bg-slate-50 text-[11px] text-slate-600">
-              <span className="font-semibold text-[#081B33]">Plain-text fallback: </span>
-              {activeTemplatePreview.textContent}
             </div>
           </div>
         </div>

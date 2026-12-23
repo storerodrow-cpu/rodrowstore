@@ -30,6 +30,12 @@ import { verifySendMoneyPayment } from '../lib/payment';
 import { copyText } from '../lib/platform';
 import { buildOrderConfirmationEmailPayload } from '../lib/email';
 import { sendOrderEmailViaServer } from '../lib/emailClient';
+import { suggestPathaoCityId, type PathaoArea, type PathaoCity, type PathaoZone } from '../lib/pathao';
+import {
+  fetchPublicPathaoAreas,
+  fetchPublicPathaoCities,
+  fetchPublicPathaoZones,
+} from '../lib/pathaoClient';
 import type { Coupon, OrderItem, PaymentMethodId, SavedAddress } from '../types/store';
 import { FallbackImage } from '../components/FallbackImage';
 
@@ -47,8 +53,20 @@ export default function Checkout() {
   const [division, setDivision] = useState('Dhaka');
   const [district, setDistrict] = useState('Dhaka');
   const [upazila, setUpazila] = useState('Dhanmondi');
+  const [areaName, setAreaName] = useState('');
   const [address, setAddress] = useState('');
   const [note, setNote] = useState('');
+
+  // Pathao Courier cascading address selection (City -> Zone -> Area)
+  const [pathaoAvailable, setPathaoAvailable] = useState(false);
+  const [pathaoCities, setPathaoCities] = useState<PathaoCity[]>([]);
+  const [pathaoZones, setPathaoZones] = useState<PathaoZone[]>([]);
+  const [pathaoAreas, setPathaoAreas] = useState<PathaoArea[]>([]);
+  const [pathaoCityId, setPathaoCityId] = useState<number>(0);
+  const [pathaoZoneId, setPathaoZoneId] = useState<number>(0);
+  const [pathaoAreaId, setPathaoAreaId] = useState<number>(0);
+  const [loadingZones, setLoadingZones] = useState(false);
+  const [loadingAreas, setLoadingAreas] = useState(false);
 
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
@@ -74,6 +92,12 @@ export default function Checkout() {
     setDistrict(addr.district || 'Dhaka');
     setUpazila(addr.upazila || 'Sadar');
     setAddress(addr.address);
+    if (pathaoAvailable && pathaoCities.length > 0) {
+      const matched = suggestPathaoCityId(addr.district || '', pathaoCities);
+      if (matched) {
+        setPathaoCityId(matched);
+      }
+    }
     profilePrefilledRef.current = true;
   };
 
@@ -92,6 +116,104 @@ export default function Checkout() {
       profilePrefilledRef.current = true;
     }
   }, [profile, user]);
+
+  // Load Pathao public City list (gracefully falls back to bdLocations when unconfigured)
+  useEffect(() => {
+    let active = true;
+    void fetchPublicPathaoCities().then((res) => {
+      if (!active) return;
+      if (res.available && res.cities.length > 0) {
+        setPathaoAvailable(true);
+        setPathaoCities(res.cities);
+        const suggested = suggestPathaoCityId(profile?.district || district || 'Dhaka', res.cities);
+        const initialCity = res.cities.find((c) => c.city_id === suggested) || res.cities[0];
+        if (initialCity) {
+          setPathaoCityId(initialCity.city_id);
+          setDistrict(initialCity.city_name);
+        }
+      } else {
+        setPathaoAvailable(false);
+        setPathaoCities([]);
+      }
+    });
+    return () => {
+      active = false;
+    };
+    // Intentionally fetch Pathao public cities once on mount (uses current district hint if available)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cascade: Pathao Zones for selected City
+  useEffect(() => {
+    if (!pathaoAvailable || !pathaoCityId) {
+      setPathaoZones([]);
+      setPathaoZoneId(0);
+      setPathaoAreas([]);
+      setPathaoAreaId(0);
+      setAreaName('');
+      return;
+    }
+    let active = true;
+    setLoadingZones(true);
+    setPathaoZoneId(0);
+    setPathaoAreas([]);
+    setPathaoAreaId(0);
+    setAreaName('');
+
+    void fetchPublicPathaoZones(pathaoCityId)
+      .then((zones) => {
+        if (!active) return;
+        setPathaoZones(zones);
+        const targetUpazila = (profile?.upazila || upazila || '').trim().toLowerCase();
+        const matchedZone =
+          zones.find((z) => z.zone_name.trim().toLowerCase() === targetUpazila) ||
+          zones.find((z) => targetUpazila && z.zone_name.trim().toLowerCase().includes(targetUpazila)) ||
+          zones[0];
+        if (matchedZone) {
+          setPathaoZoneId(matchedZone.zone_id);
+          setUpazila(matchedZone.zone_name);
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingZones(false);
+      });
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathaoAvailable, pathaoCityId]);
+
+  // Cascade: Pathao Areas for selected Zone
+  useEffect(() => {
+    if (!pathaoAvailable || !pathaoZoneId) {
+      setPathaoAreas([]);
+      setPathaoAreaId(0);
+      setAreaName('');
+      return;
+    }
+    let active = true;
+    setLoadingAreas(true);
+    setPathaoAreaId(0);
+    setAreaName('');
+
+    void fetchPublicPathaoAreas(pathaoZoneId)
+      .then((areas) => {
+        if (!active) return;
+        setPathaoAreas(areas);
+        if (areas[0]) {
+          setPathaoAreaId(areas[0].area_id);
+          setAreaName(areas[0].area_name);
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingAreas(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [pathaoAvailable, pathaoZoneId]);
 
   useEffect(() => {
     if (formError && errorBannerRef.current) {
@@ -210,6 +332,17 @@ export default function Checkout() {
       return;
     }
 
+    if (pathaoAvailable) {
+      if (!pathaoCityId) {
+        setFormError('Please select your Delivery City.');
+        return;
+      }
+      if (pathaoZones.length > 0 && !pathaoZoneId) {
+        setFormError('Please select your Delivery Zone / Thana.');
+        return;
+      }
+    }
+
     if (paymentMethod !== 'cod') {
       if (!validateBdPhone(senderPhone)) {
         setFormError(`Enter a valid ${paymentMethod.toUpperCase()} sender mobile number (e.g., 01712345678).`);
@@ -270,7 +403,7 @@ export default function Checkout() {
         division,
         district,
         upazila,
-        area: upazila,
+        area: (areaName || upazila).trim().slice(0, 100),
         productIds,
         items: orderItems,
         subtotal: summary.subtotal,
@@ -285,6 +418,9 @@ export default function Checkout() {
         updatedAt: serverTimestamp(),
       };
 
+      if (pathaoCityId > 0) orderPayload.pathaoCityId = pathaoCityId;
+      if (pathaoZoneId > 0) orderPayload.pathaoZoneId = pathaoZoneId;
+      if (pathaoAreaId > 0) orderPayload.pathaoAreaId = pathaoAreaId;
       if (appliedCoupon && summary.discount > 0) orderPayload.couponCode = appliedCoupon.code;
       if (paymentMethod !== 'cod') {
         orderPayload.trxId = trxId.trim().toUpperCase().slice(0, 64);
@@ -309,13 +445,6 @@ export default function Checkout() {
       batch.set(doc(db, 'orderTracking', orderNumber), trackingPayload);
       await batch.commit();
 
-      await createCustomerNotification({
-        uid: user.uid,
-        orderNumber,
-        title: `Order ${orderNumber} Placed`,
-        body: `Your order of ${formatBDT(summary.total)} has been placed and is awaiting confirmation.`,
-      });
-
       const receiptEmail = user.email || profile?.email;
       if (receiptEmail) {
         void sendOrderEmailViaServer(
@@ -338,6 +467,7 @@ export default function Checkout() {
             deliveryCharge: summary.deliveryCharge,
             codFee: summary.codFee,
             discount: summary.discount,
+            couponCode: appliedCoupon && summary.discount > 0 ? appliedCoupon.code : undefined,
             total: summary.total,
             district,
             address: address.trim(),
@@ -346,6 +476,13 @@ export default function Checkout() {
           }),
         );
       }
+
+      await createCustomerNotification({
+        uid: user.uid,
+        orderNumber,
+        title: `Order ${orderNumber} Placed`,
+        body: `Your order of ${formatBDT(summary.total)} has been placed and is awaiting confirmation.`,
+      });
 
       clearSelectedItems();
 
@@ -426,7 +563,9 @@ export default function Checkout() {
             <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <div>
               <p className="text-xs sm:text-sm font-semibold text-amber-900">Email verification pending ({user.email})</p>
-              <p className="text-xs text-amber-800">Click the verification link in your email inbox, then tap &quot;I&apos;ve Verified&quot; to place your order.</p>
+              <p className="text-xs text-amber-800">
+                Click the verification link in your Inbox (or check your Spam / Junk folder — ইনবক্সে না পেলে স্প্যাম ফোল্ডার চেক করুন), then tap &quot;I&apos;ve Verified&quot; to place your order.
+              </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -460,7 +599,15 @@ export default function Checkout() {
         <div className="lg:col-span-7 space-y-5">
           <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm sm:text-base font-bold text-[#081B33]">1. Shipping Address</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-[#081B33]">1. Shipping Address</h2>
+                {pathaoAvailable && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-orange-50 border border-orange-200 text-[10.5px] font-semibold text-[#C2410C]">
+                    <Truck className="w-3 h-3" />
+                    <span>Pathao City → Zone → Area</span>
+                  </span>
+                )}
+              </div>
               {savedAddresses.length > 0 && (
                 <span className="text-[11px] text-slate-500">Tap a saved address to autofill</span>
               )}
@@ -513,60 +660,147 @@ export default function Checkout() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="space-y-1">
-                <label htmlFor="checkout-division" className="block text-xs font-medium text-slate-700">Division *</label>
-                <select
-                  id="checkout-division"
-                  value={division}
-                  onChange={(e) => {
-                    const nextDiv = e.target.value;
-                    const nextDist = getDistrictsForDivision(nextDiv)[0] || 'Dhaka';
-                    const nextUpazila = getUpazilasForDistrict(nextDiv, nextDist)[0] || 'Sadar';
-                    setDivision(nextDiv);
-                    setDistrict(nextDist);
-                    setUpazila(nextUpazila);
-                  }}
-                  className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {BD_DIVISIONS.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </div>
+            {pathaoAvailable ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="checkout-pathao-city" className="block text-xs font-medium text-slate-700">
+                    City (District) *
+                  </label>
+                  <select
+                    id="checkout-pathao-city"
+                    value={pathaoCityId || ''}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value) || 0;
+                      setPathaoCityId(nextId);
+                      const cityObj = pathaoCities.find((c) => c.city_id === nextId);
+                      if (cityObj) setDistrict(cityObj.city_name);
+                    }}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    {pathaoCities.map((c) => (
+                      <option key={c.city_id} value={c.city_id}>
+                        {c.city_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="space-y-1">
-                <label htmlFor="checkout-district" className="block text-xs font-medium text-slate-700">District *</label>
-                <select
-                  id="checkout-district"
-                  value={district}
-                  onChange={(e) => {
-                    const nextDist = e.target.value;
-                    setDistrict(nextDist);
-                    setUpazila(getUpazilasForDistrict(division, nextDist)[0] || 'Sadar');
-                  }}
-                  className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {districtsList.map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </select>
-              </div>
+                <div className="space-y-1">
+                  <label htmlFor="checkout-pathao-zone" className="block text-xs font-medium text-slate-700">
+                    Zone / Thana *
+                  </label>
+                  <select
+                    id="checkout-pathao-zone"
+                    value={pathaoZoneId || ''}
+                    disabled={loadingZones || pathaoZones.length === 0}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value) || 0;
+                      setPathaoZoneId(nextId);
+                      const zoneObj = pathaoZones.find((z) => z.zone_id === nextId);
+                      if (zoneObj) setUpazila(zoneObj.zone_name);
+                    }}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-50"
+                  >
+                    {loadingZones ? (
+                      <option value="">Loading zones...</option>
+                    ) : pathaoZones.length === 0 ? (
+                      <option value="">Select city first</option>
+                    ) : (
+                      pathaoZones.map((z) => (
+                        <option key={z.zone_id} value={z.zone_id}>
+                          {z.zone_name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
 
-              <div className="space-y-1">
-                <label htmlFor="checkout-upazila" className="block text-xs font-medium text-slate-700">Upazila / Area *</label>
-                <select
-                  id="checkout-upazila"
-                  value={upazila}
-                  onChange={(e) => setUpazila(e.target.value)}
-                  className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {upazilasList.map((u) => (
-                    <option key={u} value={u}>{u}</option>
-                  ))}
-                </select>
+                <div className="space-y-1">
+                  <label htmlFor="checkout-pathao-area" className="block text-xs font-medium text-slate-700">
+                    Area / Delivery Point
+                  </label>
+                  <select
+                    id="checkout-pathao-area"
+                    value={pathaoAreaId || ''}
+                    disabled={loadingAreas || pathaoAreas.length === 0}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value) || 0;
+                      setPathaoAreaId(nextId);
+                      const areaObj = pathaoAreas.find((a) => a.area_id === nextId);
+                      setAreaName(areaObj ? areaObj.area_name : '');
+                    }}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-50"
+                  >
+                    {loadingAreas ? (
+                      <option value="">Loading areas...</option>
+                    ) : pathaoAreas.length === 0 ? (
+                      <option value="">Zone-wide delivery</option>
+                    ) : (
+                      pathaoAreas.map((a) => (
+                        <option key={a.area_id} value={a.area_id}>
+                          {a.area_name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label htmlFor="checkout-division" className="block text-xs font-medium text-slate-700">Division *</label>
+                  <select
+                    id="checkout-division"
+                    value={division}
+                    onChange={(e) => {
+                      const nextDiv = e.target.value;
+                      const nextDist = getDistrictsForDivision(nextDiv)[0] || 'Dhaka';
+                      const nextUpazila = getUpazilasForDistrict(nextDiv, nextDist)[0] || 'Sadar';
+                      setDivision(nextDiv);
+                      setDistrict(nextDist);
+                      setUpazila(nextUpazila);
+                    }}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    {BD_DIVISIONS.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="checkout-district" className="block text-xs font-medium text-slate-700">District / City *</label>
+                  <select
+                    id="checkout-district"
+                    value={district}
+                    onChange={(e) => {
+                      const nextDist = e.target.value;
+                      setDistrict(nextDist);
+                      setUpazila(getUpazilasForDistrict(division, nextDist)[0] || 'Sadar');
+                    }}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    {districtsList.map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label htmlFor="checkout-upazila" className="block text-xs font-medium text-slate-700">Zone / Upazila / Area *</label>
+                  <select
+                    id="checkout-upazila"
+                    value={upazila}
+                    onChange={(e) => setUpazila(e.target.value)}
+                    className="w-full h-10 px-2.5 text-xs sm:text-sm border border-slate-300 rounded-lg bg-white"
+                  >
+                    {upazilasList.map((u) => (
+                      <option key={u} value={u}>{u}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label htmlFor="checkout-address" className="block text-xs font-medium text-slate-700">House, Road &amp; Landmark *</label>

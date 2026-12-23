@@ -120,7 +120,7 @@ describe('HTML Escaping & Email Rendering', () => {
     );
     assert.match(delivered.subject, /Delivered: Order RDR-2026-101/);
     assert.match(delivered.htmlContent, /Delivered/);
-    assert.match(delivered.htmlContent, /It's arrived/);
+    assert.match(delivered.htmlContent, /Package delivered/);
 
     const testMail = renderBrevoEmailContent(
       buildTestEmailPayload({
@@ -407,4 +407,139 @@ describe('Direct Brevo Transactional Email Sending', () => {
     assert.match(keyNotFoundResult.reason || '', /HTTP 401 \(Key not found\)/);
     assert.match(keyNotFoundResult.reason || '', /xkeysib-/);
   });
+
+  it('sets replyTo cleanly and ignores unconfigured placeholder support@rodrow.com when sending from another domain', async () => {
+    let sentBodies: Array<{ replyTo?: { email: string; name: string } }> = [];
+    await sendTransactionalEmail(
+      {
+        enabled: true,
+        apiKey: 'xkeysib-validkey123456',
+        senderEmail: 'storerodrow@gmail.com',
+        senderName: 'RODROW',
+        supportEmail: 'support@rodrow.com',
+      },
+      buildOrderInTransitEmailPayload({
+        toEmail: 'buyer@example.com',
+        toName: 'Buyer',
+        orderNumber: 'RDR-777',
+        statusLabel: 'Shipped',
+        courierProvider: 'Pathao',
+        trackingCode: 'PT-777',
+        district: 'Dhaka',
+        address: 'Banani',
+        total: 1200,
+        paymentMethod: 'cod',
+        items: [{ productId: 'p1', name: 'Watch', image: '', unitPrice: 1200, quantity: 1, lineTotal: 1200 }],
+      }),
+      {
+        fetchImpl: async (_url, init) => {
+          sentBodies.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(JSON.stringify({ messageId: 'ok' }), { status: 201 });
+        },
+      },
+    );
+    assert.equal(sentBodies[0]?.replyTo?.email, 'storerodrow@gmail.com');
+
+    await sendTransactionalEmail(
+      {
+        enabled: true,
+        apiKey: 'xkeysib-validkey123456',
+        senderEmail: 'orders@myshop.com',
+        senderName: 'RODROW',
+        supportEmail: 'care@myshop.com',
+      },
+      buildOrderDeliveredEmailPayload({
+        toEmail: 'buyer@example.com',
+        toName: 'Buyer',
+        orderNumber: 'RDR-778',
+        district: 'Dhaka',
+        total: 1200,
+        paymentMethod: 'cod',
+        items: [{ productId: 'p1', name: 'Watch', image: '', unitPrice: 1200, quantity: 1, lineTotal: 1200 }],
+      }),
+      {
+        fetchImpl: async (_url, init) => {
+          sentBodies.push(JSON.parse(String(init?.body || '{}')));
+          return new Response(JSON.stringify({ messageId: 'ok' }), { status: 201 });
+        },
+      },
+    );
+    assert.equal(sentBodies[1]?.replyTo?.email, 'care@myshop.com');
+  });
+
+  it('renders Daraz-style product thumbnails, coupon discount reason, and Track button on shipped emails', () => {
+    const confirmed = renderBrevoEmailContent(
+      buildOrderConfirmationEmailPayload({
+        toEmail: 'tanvir@example.com',
+        toName: 'Tanvir Ahmed',
+        orderNumber: 'RDR-9901',
+        paymentMethod: 'bkash',
+        trxId: 'TRX9901',
+        subtotal: 2490,
+        deliveryCharge: 60,
+        codFee: 0,
+        discount: 249,
+        couponCode: 'EID10',
+        total: 2301,
+        district: 'Dhaka',
+        address: 'Road 11, Banani',
+        phone: '01712345678',
+        items: [
+          {
+            productId: 'p1',
+            name: 'Pulse Watch Pro',
+            image: 'https://cdn.example.com/watch.jpg',
+            variant: 'Matte Black',
+            unitPrice: 2490,
+            quantity: 1,
+            lineTotal: 2490,
+          },
+        ],
+      }),
+      'RODROW',
+      { siteUrl: 'https://rodrow.com' },
+    );
+    assert.match(confirmed.htmlContent, /https:\/\/cdn\.example\.com\/watch\.jpg/);
+    assert.match(confirmed.htmlContent, /Discount \(Coupon: EID10\)/);
+    assert.match(confirmed.htmlContent, /Track Your Order/);
+
+    const shipped = renderBrevoEmailContent(
+      buildOrderInTransitEmailPayload({
+        toEmail: 'tanvir@example.com',
+        toName: 'Tanvir Ahmed',
+        orderNumber: 'RDR-9901',
+        statusLabel: 'Shipped',
+        courierProvider: 'Pathao',
+        trackingCode: 'PT-9901',
+        district: 'Dhaka',
+        address: 'Road 11, Banani',
+        subtotal: 2490,
+        deliveryCharge: 60,
+        discount: 249,
+        couponCode: 'EID10',
+        total: 2301,
+        paymentMethod: 'bkash',
+        items: [
+          {
+            productId: 'p1',
+            name: 'Pulse Watch Pro',
+            image: '/src/assets/images/product_smartwatch_pro_1797511595020.jpg',
+            variant: 'Matte Black',
+            unitPrice: 2490,
+            quantity: 1,
+            lineTotal: 2490,
+          },
+        ],
+      }),
+      'RODROW',
+      { siteUrl: 'https://rodrow.com' },
+    );
+    assert.match(shipped.htmlContent, /Track Package Live/);
+    assert.match(shipped.htmlContent, /https:\/\/rodrow\.com\/track\?order=RDR-9901/);
+    assert.match(shipped.htmlContent, /https:\/\/rodrow\.com\/src\/assets\/images\/product_smartwatch_pro_1797511595020\.jpg/);
+    assert.match(shipped.htmlContent, /Discount \(Coupon: EID10\)/);
+    assert.match(shipped.htmlContent, /Tanvir Ahmed/);
+  });
 });
+
+

@@ -63,9 +63,9 @@ export default function AuthPage() {
       if (mode === 'forgot') {
         await resetPassword(email);
         setResetSentMessage(
-          `Password reset link sent to ${email.trim()}. Check your inbox (and spam folder) to choose a new password.`,
+          `Password reset link sent to ${email.trim()}. Check your Inbox (and Spam / Junk folder — ইনবক্সে না পেলে স্প্যাম ফোল্ডার দেখুন) to choose a new password.`,
         );
-        pushToast('Password reset email sent', 'success');
+        pushToast('Password reset email sent — check Inbox & Spam folder', 'success');
         return;
       }
 
@@ -80,7 +80,7 @@ export default function AuthPage() {
         setResendCooldown(verificationSent ? 60 : 0);
         pushToast(
           verificationSent
-            ? `Account created! Check ${cleanedEmail} to verify.`
+            ? `Account created! Check ${cleanedEmail} Inbox or Spam folder to verify.`
             : 'Account created! Use resend below to verify your email.',
           'success',
         );
@@ -98,7 +98,7 @@ export default function AuthPage() {
     try {
       await resendVerificationEmail();
       setResendCooldown(60);
-      pushToast(`Verification email re-sent to ${justRegisteredEmail}`, 'success');
+      pushToast(`Verification email re-sent to ${justRegisteredEmail} (check Inbox & Spam folder)`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Unable to resend email right now.', 'error');
     } finally {
@@ -114,7 +114,7 @@ export default function AuthPage() {
         pushToast('Email verified! Welcome to RODROW.', 'success');
         navigate('/account');
       } else {
-        pushToast('Not verified yet. Click the link inside your inbox first.', 'info');
+        pushToast('Not verified yet. Check your Inbox or Spam folder and click the link first.', 'info');
       }
     } finally {
       setCheckingVerify(false);
@@ -172,7 +172,7 @@ export default function AuthPage() {
               </div>
               <div className="space-y-1.5">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#081B33]">
-                  Check your inbox to verify
+                  Check your Inbox or Spam folder
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                   We created your RODROW account and sent a welcome email plus a verification link to{' '}
@@ -180,9 +180,14 @@ export default function AuthPage() {
                 </p>
               </div>
 
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 text-left leading-relaxed">
+                <strong>মেইল খুঁজে পাচ্ছেন না?</strong> অনুগ্রহ করে আপনার ইমেইলের{' '}
+                <strong>Inbox</strong> এর পাশাপাশি <strong>Spam / Junk</strong> অথবা <strong>Promotions</strong> ফোল্ডার চেক করুন এবং প্রয়োজনে &ldquo;Not Spam&rdquo; সিলেক্ট করুন।
+              </div>
+
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-600 text-left space-y-1">
                 <p className="font-semibold text-[#081B33]">Next steps:</p>
-                <p>1. Open the verification email (also check Spam/Promotions).</p>
+                <p>1. Open the verification email (check Inbox, Spam/Junk, or Promotions).</p>
                 <p>2. Click the confirmation link inside.</p>
                 <p>3. Come back here and tap &ldquo;I&apos;ve Verified&rdquo; to unlock checkout.</p>
               </div>

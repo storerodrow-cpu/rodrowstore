@@ -12,6 +12,7 @@ export interface BrevoLiveStatus {
   senderConfigured: boolean;
   senderVerified: boolean | null;
   senderActive?: boolean | null;
+  freeWebmailSender?: boolean;
 }
 
 export interface BrevoVerifyResult extends BrevoLiveStatus {
@@ -41,10 +42,11 @@ export interface ServerEmailRequestOptions extends BrevoBrandingOptions {
   enabled?: boolean;
   senderEmail?: string;
   senderName?: string;
+  idToken?: string;
 }
 
-async function getBearerHeader(): Promise<Record<string, string>> {
-  const token = await auth.currentUser?.getIdToken().catch(() => '');
+async function getBearerHeader(idTokenOverride?: string): Promise<Record<string, string>> {
+  const token = idTokenOverride || (await auth.currentUser?.getIdToken().catch(() => ''));
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -176,7 +178,24 @@ export async function sendEmailViaServer(
   }
 
   try {
-    const authHeader = await getBearerHeader();
+    const authHeader = await getBearerHeader(options?.idToken);
+    const bodyString = JSON.stringify({
+      payload,
+      branding: {
+        siteUrl: options?.siteUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com'),
+        supportPhone: options?.supportPhone,
+        supportEmail: options?.supportEmail,
+        supportAddress: options?.supportAddress,
+      },
+      senderOverride: {
+        email: options?.senderEmail,
+        name: options?.senderName,
+      },
+    });
+    const useKeepalive =
+      (endpoint === '/api/orders/notify' || endpoint === '/api/auth/send-welcome') &&
+      bodyString.length < 60_000;
+
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -184,19 +203,8 @@ export async function sendEmailViaServer(
         accept: 'application/json',
         ...authHeader,
       },
-      body: JSON.stringify({
-        payload,
-        branding: {
-          siteUrl: options?.siteUrl || (typeof window !== 'undefined' ? window.location.origin : 'https://rodrow.com'),
-          supportPhone: options?.supportPhone,
-          supportEmail: options?.supportEmail,
-          supportAddress: options?.supportAddress,
-        },
-        senderOverride: {
-          email: options?.senderEmail,
-          name: options?.senderName,
-        },
-      }),
+      body: bodyString,
+      ...(useKeepalive ? { keepalive: true } : {}),
     });
 
     const data = (await res.json().catch(() => ({}))) as Partial<SendEmailResult> & { error?: string };

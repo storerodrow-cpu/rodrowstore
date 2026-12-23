@@ -12,6 +12,11 @@ const ALLOWED_TAGS = [
   'u',
   's',
   'strike',
+  'sub',
+  'sup',
+  'mark',
+  'code',
+  'pre',
   'h1',
   'h2',
   'h3',
@@ -20,22 +25,63 @@ const ALLOWED_TAGS = [
   'ol',
   'li',
   'blockquote',
+  'table',
+  'thead',
+  'tbody',
+  'tr',
+  'th',
+  'td',
+  'caption',
   'a',
   'hr',
   'font',
 ];
 
-const ALLOWED_ATTR = ['href', 'target', 'rel', 'style', 'color', 'size'];
+const ALLOWED_ATTR = [
+  'href',
+  'target',
+  'rel',
+  'style',
+  'color',
+  'size',
+  'face',
+  'align',
+  'colspan',
+  'rowspan',
+  'border',
+  'cellpadding',
+  'cellspacing',
+];
 
 const ALLOWED_CSS_PROPS = new Set([
   'color',
+  'background',
   'background-color',
   'font-size',
+  'font-family',
   'font-weight',
   'font-style',
   'text-decoration',
+  'text-decoration-line',
+  'text-decoration-color',
   'text-align',
   'line-height',
+  'letter-spacing',
+  'margin',
+  'margin-left',
+  'margin-right',
+  'margin-top',
+  'margin-bottom',
+  'padding',
+  'padding-left',
+  'padding-right',
+  'padding-top',
+  'padding-bottom',
+  'border',
+  'border-color',
+  'border-collapse',
+  'width',
+  'list-style-type',
 ]);
 
 const SAFE_URI_REGEX = /^(?:(?:https?|mailto|tel):|\/(?!\/))/i;
@@ -67,7 +113,7 @@ export function sanitizeSafeCssStyle(rawStyle: string): string {
     const prop = part.slice(0, colonIdx).trim().toLowerCase();
     const val = part.slice(colonIdx + 1).trim();
     if (!ALLOWED_CSS_PROPS.has(prop)) continue;
-    if (!val || val.length > 80) continue;
+    if (!val || val.length > 160) continue;
     if (/(url\s*\(|expression\s*\(|javascript:|data:|@import|<|>)/i.test(val)) continue;
     cleanedDeclarations.push(`${prop}: ${val}`);
   }
@@ -94,6 +140,13 @@ function ensureDomPurifyHooks() {
       }
     }
 
+    if (node.hasAttribute('align')) {
+      const alignVal = (node.getAttribute('align') || '').trim().toLowerCase();
+      if (!['left', 'center', 'right', 'justify'].includes(alignVal)) {
+        node.removeAttribute('align');
+      }
+    }
+
     if (node.hasAttribute('style')) {
       const safeStyle = sanitizeSafeCssStyle(node.getAttribute('style') || '');
       if (safeStyle) {
@@ -106,16 +159,37 @@ function ensureDomPurifyHooks() {
   hooksRegistered = true;
 }
 
+function escapePlainHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Cleans rich Word/HTML product descriptions while preserving formatting, tables, alignment, colors, and lists.
+ * Plain-text descriptions with newlines are converted cleanly into paragraphs so formatting never collapses.
+ */
 export function sanitizeRichDescriptionHtml(rawHtml: string | null | undefined): string {
   const input = String(rawHtml || '').trim();
   if (!input) return '';
 
+  const hasHtmlTags = /<[a-z][\s\S]*>/i.test(input);
+  const prepared = hasHtmlTags
+    ? input
+    : input
+        .split(/\r?\n\r?\n+/)
+        .map((block) => `<p>${escapePlainHtml(block).replace(/\r?\n/g, '<br />')}</p>`)
+        .join('');
+
   if (typeof window === 'undefined') {
-    return input.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '');
+    return prepared.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '');
   }
 
   ensureDomPurifyHooks();
-  const clean = DOMPurify.sanitize(input, {
+  const clean = DOMPurify.sanitize(prepared, {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     ALLOWED_URI_REGEXP: SAFE_URI_REGEX,
@@ -129,7 +203,7 @@ export function stripHtmlToText(rawHtml: string | null | undefined): string {
   const input = String(rawHtml || '');
   if (!input) return '';
   return input
-    .replace(/<\/(p|div|h1|h2|h3|h4|li|blockquote)>/gi, ' ')
+    .replace(/<\/(p|div|h1|h2|h3|h4|li|blockquote|tr|td|th)>/gi, ' ')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')

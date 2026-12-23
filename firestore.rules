@@ -60,7 +60,7 @@ service cloud.firestore {
         ])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 140
         && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 160 && data.slug.matches('^[a-z0-9\\-]+$')
-        && data.description is string && data.description.size() <= 25000
+        && data.description is string && data.description.size() <= 60000
         && isValidId(data.categoryId)
         && data.categoryName is string && data.categoryName.size() >= 1 && data.categoryName.size() <= 80
         && data.price is number && data.price > 0 && data.price <= 10000000
@@ -90,6 +90,7 @@ service cloud.firestore {
       return data.keys().hasAll(['orderNumber', 'uid', 'customerName', 'phone', 'address', 'district', 'productIds', 'items', 'subtotal', 'deliveryCharge', 'discount', 'total', 'paymentMethod', 'paymentStatus', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'orderNumber', 'uid', 'customerName', 'phone', 'address', 'division', 'district', 'upazila', 'area',
+          'pathaoCityId', 'pathaoZoneId', 'pathaoAreaId',
           'productIds', 'items', 'subtotal', 'deliveryCharge', 'codFee', 'discount', 'couponCode', 'total',
           'paymentMethod', 'paymentStatus', 'trxId', 'senderPhone', 'status',
           'courierProvider', 'trackingCode', 'returnStatus', 'returnReason', 'statusReason', 'note',
@@ -101,6 +102,9 @@ service cloud.firestore {
         && data.phone is string && data.phone.size() >= 11 && data.phone.size() <= 20 && data.phone.matches('^(\\+?88)?01[3-9][0-9]{8}$')
         && data.address is string && data.address.size() >= 5 && data.address.size() <= 300
         && data.district is string && data.district.size() >= 2 && data.district.size() <= 60
+        && (!('pathaoCityId' in data) || (data.pathaoCityId is int && data.pathaoCityId > 0 && data.pathaoCityId <= 1000000))
+        && (!('pathaoZoneId' in data) || (data.pathaoZoneId is int && data.pathaoZoneId > 0 && data.pathaoZoneId <= 10000000))
+        && (!('pathaoAreaId' in data) || (data.pathaoAreaId is int && data.pathaoAreaId > 0 && data.pathaoAreaId <= 10000000))
         && data.productIds is list && data.productIds.size() >= 1 && data.productIds.size() <= 25 && data.productIds[0] is string
         && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
         && data.items[0] is map && data.items[0].productId is string && data.items[0].quantity is int && data.items[0].quantity >= 1
@@ -202,7 +206,7 @@ service cloud.firestore {
     match /products/{productId} {
       allow get, list: if true;
       allow create: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().createdAt == request.time && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(productId) && isValidProduct(incoming()) && (incoming().createdAt == existing().createdAt || (!('createdAt' in existing()) && incoming().createdAt == request.time) || (!(existing().createdAt is timestamp) && incoming().createdAt == request.time)) && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(productId);
     }
 

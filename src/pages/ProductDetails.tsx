@@ -643,7 +643,7 @@ export default function ProductDetails() {
             <h2 className="text-base sm:text-lg font-bold text-[#081B33]">Product Description &amp; Details</h2>
           </div>
           <div
-            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 rich-description text-sm text-[#081B33]"
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 rich-description text-sm text-[#081B33] leading-relaxed overflow-x-auto"
             dangerouslySetInnerHTML={{ __html: sanitizedDescriptionHtml }}
           />
         </section>
