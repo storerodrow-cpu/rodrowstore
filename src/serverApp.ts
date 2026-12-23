@@ -1,10 +1,8 @@
+import crypto from 'node:crypto';
 import dns from 'node:dns';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 
 // Prefer IPv4 so Brevo API IP allowlists match IPv4 addresses reliably instead of drifting to IPv6.
 try {
@@ -38,11 +36,7 @@ import {
 } from './lib/pathao';
 
 const appBaseDir =
-  typeof __dirname === 'string' && __dirname
-    ? __dirname
-    : typeof import.meta !== 'undefined' && typeof import.meta.url === 'string' && import.meta.url
-      ? path.dirname(fileURLToPath(import.meta.url))
-      : process.cwd();
+  typeof __dirname === 'string' && __dirname ? __dirname : process.cwd();
 
 const BOOTSTRAP_ADMIN_EMAIL = 'storerodrow@gmail.com';
 
@@ -78,14 +72,102 @@ const firebaseProjectId =
 const firestoreDatabaseId =
   firebaseConfig.firestoreDatabaseId || 'ai-studio-ec0b6b54-065a-4bd2-8563-d7a9f8349a5e';
 
-// Initialize with projectId only — verifyIdToken() requires no IAM role or service account key.
-let adminApp: ReturnType<typeof initializeApp> | null = null;
-if (firebaseProjectId) {
-  try {
-    adminApp = getApps().length ? getApp() : initializeApp({ projectId: firebaseProjectId });
-  } catch {
-    adminApp = null;
+interface VerifiedFirebaseUser {
+  uid: string;
+  email?: string;
+  email_verified?: boolean;
+  name?: string;
+}
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedFirebaseCerts && cachedFirebaseCerts.expiresAt > now) {
+    return cachedFirebaseCerts.certs;
   }
+  const res = await fetch(FIREBASE_CERTS_URL, { headers: { accept: 'application/json' } });
+  if (!res.ok) {
+    throw new Error(`Failed to load Firebase public certificates (HTTP ${res.status})`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+  cachedFirebaseCerts = { certs, expiresAt: now + maxAgeSec * 1000 };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(rawToken: string): Promise<VerifiedFirebaseUser | null> {
+  if (!firebaseProjectId) return null;
+  const parts = rawToken.split('.');
+  if (parts.length !== 3) return null;
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return null;
+
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    aud?: string;
+    iss?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    auth_time?: number;
+    email?: string;
+    email_verified?: boolean;
+    name?: string;
+  };
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf-8')) as typeof header;
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8')) as typeof payload;
+  } catch {
+    return null;
+  }
+
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return null;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIss = `https://securetoken.google.com/${firebaseProjectId}`;
+  if (
+    payload.aud !== firebaseProjectId ||
+    payload.iss !== expectedIss ||
+    typeof payload.sub !== 'string' ||
+    payload.sub.length === 0 ||
+    payload.sub.length > 128 ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300 ||
+    (typeof payload.auth_time === 'number' && payload.auth_time > nowSec + 300)
+  ) {
+    return null;
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) return null;
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureOk = verifier.verify(certPem, Buffer.from(sigB64, 'base64url'));
+  if (!signatureOk) return null;
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email : undefined,
+    email_verified: Boolean(payload.email_verified),
+    name: typeof payload.name === 'string' ? payload.name : undefined,
+  };
 }
 
 function getServerBrevoConfig(req: Request, senderOverride?: { email?: string; name?: string }, branding?: Partial<BrevoBrandingOptions>) {
@@ -160,21 +242,20 @@ function isRateLimited(bucketKey: string, limit: number, windowMs: number): bool
   return false;
 }
 
-async function extractVerifiedToken(req: Request): Promise<{ token: DecodedIdToken; raw: string } | null> {
-  if (!adminApp) return null;
+async function extractVerifiedToken(req: Request): Promise<{ token: VerifiedFirebaseUser; raw: string } | null> {
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) return null;
   const raw = authHeader.slice(7).trim();
   if (!raw) return null;
   try {
-    const token = await getAuth(adminApp).verifyIdToken(raw);
-    return { token, raw };
+    const token = await verifyFirebaseIdToken(raw);
+    return token ? { token, raw } : null;
   } catch {
     return null;
   }
 }
 
-async function isCallerAdmin(decoded: DecodedIdToken, rawIdToken: string): Promise<boolean> {
+async function isCallerAdmin(decoded: VerifiedFirebaseUser, rawIdToken: string): Promise<boolean> {
   if (!decoded.email_verified) return false;
   if (decoded.email && decoded.email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) {
     return true;
